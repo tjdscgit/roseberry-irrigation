@@ -354,6 +354,7 @@ nav.tabs svg { width:22px; height:22px; }
 </main>
 
 <script>
+let clockSkew = 0;   // database clock minus this phone's clock, in ms (see checkClock)
 const SB_URL = "https://xgvmbuqefvpmzfbywqfw.supabase.co";
 const SB_KEY = "sb_publishable_0Sjh0qMDrEYTnLGigxDkdQ_EizyMp1E";
 const FARM_EMAIL = "gday@roseberrygrowers.com.au";   // the planner's shared farm login
@@ -369,7 +370,7 @@ const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt
 const fmtTime = d => new Date(d).toLocaleTimeString("en-AU", { hour:"numeric", minute:"2-digit" });
 const fmtDay = d => new Date(d).toLocaleDateString("en-AU", { weekday:"short", day:"numeric", month:"short" });
 const ago = d => {
-  const s = Math.round((Date.now() - new Date(d)) / 1000);
+  const s = Math.round((realNow() - new Date(d)) / 1000);
   if (s < 90) return "just now";
   if (s < 5400) return Math.round(s / 60) + " min ago";
   if (s < 129600) return Math.round(s / 3600) + " h ago";
@@ -379,7 +380,7 @@ const mmss = sec => { sec = Math.max(0, Math.round(sec)); return Math.floor(sec 
 // The farm's date and weekday, whatever time zone the phone is in.
 function farmToday() {
   const parts = Object.fromEntries(new Intl.DateTimeFormat("en-AU", { timeZone: FARM_TZ, year:"numeric", month:"2-digit",
-    day:"2-digit", weekday:"short", hour:"2-digit", minute:"2-digit", hourCycle:"h23" }).formatToParts(new Date()).map(p => [p.type, p.value]));
+    day:"2-digit", weekday:"short", hour:"2-digit", minute:"2-digit", hourCycle:"h23" }).formatToParts(new Date(realNow())).map(p => [p.type, p.value]));
   return { iso: `${parts.year}-${parts.month}-${parts.day}`, dow: DAY_KEYS.indexOf(parts.weekday.toLowerCase().slice(0, 3)),
            hm: `${parts.hour}:${parts.minute}` };
 }
@@ -391,8 +392,19 @@ let editing = null;   // program being edited (a copy), or null
 
 // ---------------------------------------------------------------- data
 
+// The phone's clock can be minutes out. Everything time-based in the app (is the shed PC
+// checking in? how long is left?) uses the database's clock instead, via this correction.
+function realNow() { return Date.now() + clockSkew; }
+async function checkClock() {
+  const t0 = Date.now();
+  const { data, error } = await sb.rpc("irrigation_now");
+  const t1 = Date.now();
+  if (!error && data && t1 - t0 < 5000) clockSkew = new Date(data) - (t0 + t1) / 2;
+}
+
 async function load() {
-  const since = new Date(Date.now() - 3 * 86400000).toISOString();
+  await checkClock();
+  const since = new Date(realNow() - 3 * 86400000).toISOString();
   const [zones, devices, commands, events, alerts, weather, programs, week, rainWeek] = await Promise.all([
     sb.from("irrigation_zones").select("*").order("Order"),
     sb.from("device_status").select("*"),
@@ -405,9 +417,9 @@ async function load() {
     sb.from("weather_readings").select("*").order('"Observed at"', { ascending: false }).limit(1),
     sb.from("irrigation_programs").select("*").order("Name"),
     sb.from("irrigation_events").select('"Zone","Minutes","Started at"').not("Zone", "is", null)
-      .gte('"Started at"', new Date(Date.now() - 7 * 86400000).toISOString()).limit(1000),
+      .gte('"Started at"', new Date(realNow() - 7 * 86400000).toISOString()).limit(1000),
     sb.from("weather_readings").select('"Observed at","Rain day mm","Temp C","RH pct","Wind m/s","Solar W/m2","Pressure hPa"')
-      .gte('"Observed at"', new Date(Date.now() - 7 * 86400000).toISOString()).limit(2000),
+      .gte('"Observed at"', new Date(realNow() - 7 * 86400000).toISOString()).limit(2000),
   ]);
   for (const r of [zones, devices, commands, events, alerts, weather]) {
     if (r.error) {
@@ -420,7 +432,7 @@ async function load() {
   state = { zones: zones.data, devices: devices.data, commands: commands.data, events: events.data,
             alerts: alerts.data, weather: weather.data[0] || null, programs: programs.data || [],
             programsMissing, week: week.data || [], rain7: rainLastWeek(rainWeek.data || []), et7: etLastWeek(rainWeek.data || []),
-            wxDays: new Set((rainWeek.data || []).map(r => new Date(r["Observed at"]).toLocaleDateString("en-CA", { timeZone: FARM_TZ }))).size, loadedAt: Date.now() };
+            wxDays: new Set((rainWeek.data || []).map(r => new Date(r["Observed at"]).toLocaleDateString("en-CA", { timeZone: FARM_TZ }))).size, loadedAt: realNow() };
   render();
 }
 
@@ -433,7 +445,7 @@ function reloadSoon() {
 function bridge() { return state.devices.find(d => d.id === "bridge"); }
 function bridgeAlive() {
   const b = bridge();
-  return b && b.Online && b["Last seen"] && Date.now() - new Date(b["Last seen"]) < HEARTBEAT_STALE_MS;
+  return b && b.Online && b["Last seen"] && realNow() - new Date(b["Last seen"]) < HEARTBEAT_STALE_MS;
 }
 function controllable(controller) {
   const c = bridge()?.Raw?.control || {};
@@ -450,7 +462,7 @@ function wateringByZone() {
   for (const d of state.devices) {
     if (d.Watering && d["Active zone"]) {
       const left = d["Remaining s"] == null ? null
-        : d["Remaining s"] - (Date.now() - new Date(d["Updated at"])) / 1000;
+        : d["Remaining s"] - (realNow() - new Date(d["Updated at"])) / 1000;
       out[d["Active zone"]] = { left, pretend: d.id.startsWith("mock-") };
     }
   }
@@ -461,7 +473,7 @@ function wateringByZone() {
     const ctl = state.zones.find(z => z.id === c.Zone)?.Controller;
     const devs = state.devices.filter(d => d.Kind === ctl || d.Kind === ctl + " valve");
     if (!out[c.Zone] && devs.some(d => new Date(d["Updated at"]) - new Date(c["Started at"]) > 30000)) continue;
-    const left = c.Minutes * 60 - (Date.now() - new Date(c["Started at"])) / 1000;
+    const left = c.Minutes * 60 - (realNow() - new Date(c["Started at"])) / 1000;
     const known = out[c.Zone] || (out[c.Zone] = {});
     known.byApp = true; known.command = c;
     if (known.left == null) known.left = Math.max(0, left);
@@ -471,7 +483,7 @@ function wateringByZone() {
 // The bridge's own note of a run (start time even for runs it didn't start).
 function seen(zoneId) { return (bridge()?.Raw?.runs || []).find(r => r.zone_id === zoneId); }
 function soFar(zoneId) {
-  const m = Math.max(0, Math.floor((Date.now() - new Date(seen(zoneId).started)) / 60000));
+  const m = Math.max(0, Math.floor((realNow() - new Date(seen(zoneId).started)) / 60000));
   return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`;
 }
 
@@ -497,7 +509,7 @@ function askClash(cl, minutes) {
   const name = shortZone(cl.zone.id), d = $("clash");
   const left = cl.info?.left;
   const progLeft = cl.pr ? (left || 0) / 60 + (cl.pr.next || []).reduce((a, n) => a + n.minutes, 0) : null;
-  const endsAt = cl.pr ? new Date(Date.now() + progLeft * 60000) : left != null ? new Date(Date.now() + left * 1000) : null;
+  const endsAt = cl.pr ? new Date(realNow() + progLeft * 60000) : left != null ? new Date(realNow() + left * 1000) : null;
   const ours = !!cl.pr;
   $("clashTitle").textContent = cl.info ? `${name} is watering now` : `${cl.pr.name} is under way`;
   $("clashText").textContent = ours
@@ -553,7 +565,7 @@ function bannersHtml() {
 
 function renderToday() {
   const t = farmToday();
-  $("todayDate").textContent = new Date().toLocaleDateString("en-AU", { timeZone: FARM_TZ, weekday:"long", day:"numeric", month:"long" });
+  $("todayDate").textContent = new Date(realNow()).toLocaleDateString("en-AU", { timeZone: FARM_TZ, weekday:"long", day:"numeric", month:"long" });
   const alive = bridgeAlive();
   const problems = state.alerts.filter(a => !a["Acknowledged at"]).length + (alive ? 0 : 1);
   $("statusPill").className = "pill " + (problems ? "warn" : "ok");
@@ -580,7 +592,7 @@ function renderToday() {
       <div class="between"><span class="label">Watering now</span><span class="small" style="opacity:.9">${ctx}</span></div>
       <div class="between" style="align-items:flex-end;margin-top:10px">
         <div><div class="zone">${esc(z.Name)}</div><div class="small" style="opacity:.9">${esc(z.Controller)}${c?.["Started at"] ? " · started " + fmtTime(c["Started at"]) : seen(z.id)?.since_start ? " · started " + fmtTime(seen(z.id).started) : ""}</div></div>
-        ${w.left != null ? `<span class="clock" data-left="${Date.now() + w.left * 1000}">${mmss(w.left)}</span>`
+        ${w.left != null ? `<span class="clock" data-left="${realNow() + w.left * 1000}">${mmss(w.left)}</span>`
           : seen(z.id) ? `<span class="clock" style="text-align:right">${soFar(z.id)}<span class="small" style="display:block;font-weight:400;opacity:.85">${seen(z.id).since_start === false ? "at least, " : ""}so far</span></span>` : ""}
       </div>
       ${pct != null ? `<div class="bar"><div style="width:${pct.toFixed(0)}%"></div></div>` : `<div style="height:12px"></div>`}
@@ -756,7 +768,7 @@ function readEditor() {
     "Rain skip mm": rain === "" ? null : Number(rain),
     "Retry minutes": Math.max(0, Math.min(240, Number($("pRetry").value) || 0)),
     "Notify finish": $("pNotify").checked,
-    "Updated at": new Date().toISOString(), "Updated by": who(),
+    "Updated at": new Date(realNow()).toISOString(), "Updated by": who(),
   };
 }
 
@@ -862,7 +874,7 @@ function etLastWeek(rows) {
   const f = { ratio: 0.7 };
   let total = 0;
   for (let i = 0; i < sorted.length; i++) {
-    const next = sorted[i + 1] ? new Date(sorted[i + 1]["Observed at"]) : new Date();
+    const next = sorted[i + 1] ? new Date(sorted[i + 1]["Observed at"]) : new Date(realNow());
     const hours = Math.min(0.5, Math.max(0, (next - new Date(sorted[i]["Observed at"])) / 3600000));   // gaps aren't guessed
     total += etoStep(sorted[i], hours, f);
   }
@@ -922,7 +934,7 @@ function quickSteps() {
 }
 function quickSummary() {
   const steps = quickSteps(), total = steps.reduce((a, s) => a + (s.minutes || 0), 0);
-  const end = new Date(Date.now() + total * 60000);
+  const end = new Date(realNow() + total * 60000);
   $("qSummary").textContent = steps.length
     ? `${steps.length} zone${steps.length > 1 ? "s" : ""} · ${total} min in all · done about ${fmtTime(end)}` : "Tick the zones to water.";
   $("qGo").textContent = steps.length > 1 ? `Water ${steps.length} zones in a row` : steps.length ? `Water ${shortZone(steps[0].zone)}` : "Water";
@@ -973,7 +985,7 @@ function renderZones() {
     if (w) {
       const by = startedBy(z, w);
       const prefix = "Watering" + (by ? " · " + by : "");
-      sub = `<span class="blue-t zstate" style="font-weight:600" data-prefix="${esc(prefix)}" data-left="${w.left != null ? Date.now() + w.left * 1000 : ""}">${esc(prefix)}${w.left != null ? " · " + mmss(w.left) + " left" : ""}</span>`;
+      sub = `<span class="blue-t zstate" style="font-weight:600" data-prefix="${esc(prefix)}" data-left="${w.left != null ? realNow() + w.left * 1000 : ""}">${esc(prefix)}${w.left != null ? " · " + mmss(w.left) + " left" : ""}</span>`;
       right = stopping(z.id) ? `<span class="pill">Stopping…</span>` : `<button class="danger" data-stop="${esc(z.id)}" ${alive ? "" : "disabled"}>Stop</button>`;
     } else {
       sub = last ? `Last ran ${ago(last["Started at"] || last["Created at"])} for ${last.Minutes} min`
@@ -1056,7 +1068,7 @@ setInterval(() => {
   for (const el of document.querySelectorAll("[data-left]")) {
     const end = Number(el.dataset.left);
     if (!end) continue;
-    const left = (end - Date.now()) / 1000;
+    const left = (end - realNow()) / 1000;
     el.textContent = el.classList.contains("zstate") ? el.dataset.prefix + " · " + mmss(left) + " left" : mmss(left);
   }
 }, 1000);
@@ -1084,8 +1096,8 @@ function hideBusy() { clearTimeout(busyTimer); $("busy").className = "busy hidde
 
 // Follow one request until the shed PC has dealt with it (or a minute passes).
 async function watchRequest(id, label) {
-  const me = ++busyWatch, until = Date.now() + 60000;
-  while (Date.now() < until && me === busyWatch) {
+  const me = ++busyWatch, until = realNow() + 60000;
+  while (realNow() < until && me === busyWatch) {
     await new Promise(r => setTimeout(r, 1500));
     const { data } = await sb.from("irrigation_commands").select("Status,Result").eq("id", id).maybeSingle();
     if (me !== busyWatch || !data) continue;
@@ -1143,7 +1155,7 @@ document.addEventListener("click", async e => {
   } else if (d.ack) {
     t.disabled = true;
     const { error } = await sb.from("irrigation_alerts")
-      .update({ "Acknowledged by": who(), "Acknowledged at": new Date().toISOString() }).eq("id", d.ack);
+      .update({ "Acknowledged by": who(), "Acknowledged at": new Date(realNow()).toISOString() }).eq("id", d.ack);
     if (error) alert(error.message);
     await load();
   } else if (t.id === "stopAll") {
@@ -1310,8 +1322,8 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden && !$
 // every 2 min: a zone the Rain Bird's own program starts then shows up within seconds.
 let lastHello = 0;
 function sayOpen() {
-  if (document.hidden || $("app").classList.contains("hidden") || Date.now() - lastHello < 55000) return;
-  lastHello = Date.now();
+  if (document.hidden || $("app").classList.contains("hidden") || realNow() - lastHello < 55000) return;
+  lastHello = realNow();
   sb.from("irrigation_commands").insert({ Action: "app_open", "Requested by": who() }).then(() => {}, () => {});
 }
 setInterval(sayOpen, 60000);
