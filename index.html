@@ -123,6 +123,18 @@ button.big { min-height:56px; font-size:17px; border-radius:14px; }
 .clash h3 { margin:0 0 6px; font-size:18px; }
 .clash button { width:100%; margin-top:10px; }
 .clash p { margin:6px 0 0; }
+/* Progress of a request: shown from the tap until the shed PC answers */
+.busy { position:fixed; left:12px; right:12px; top:calc(10px + env(safe-area-inset-top)); z-index:20; max-width:536px; margin:0 auto;
+        display:flex; align-items:center; gap:12px; padding:12px 16px; border-radius:14px; font-weight:500;
+        background:var(--blue-tint); color:var(--blue-ink); border:1px solid var(--line); box-shadow:0 4px 16px rgba(0,0,0,.18); }
+.busy.ok { background:var(--ok-tint); color:var(--ok); }
+.busy.bad { background:var(--bad-tint); color:var(--bad); }
+.busy .spin { flex:none; width:20px; height:20px; border-radius:50%; border:3px solid currentColor; border-right-color:transparent;
+              animation:spin .8s linear infinite; }
+.busy.ok .spin, .busy.bad .spin { display:none; }
+.busy .x { margin-left:auto; background:none; border:0; color:inherit; font-size:20px; padding:0 4px; min-height:0; }
+@keyframes spin { to { transform:rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .busy .spin { animation-duration:2.4s; } }
 .runrow { display:flex; justify-content:space-between; gap:10px; font-size:14px; }
 .zonecard.watering { outline:2px solid var(--blue); }
 .zonecard input[type=number] { width:80px; }
@@ -163,6 +175,7 @@ nav.tabs svg { width:22px; height:22px; }
 </style>
 </head>
 <body>
+<div id="busy" class="busy hidden" role="status" aria-live="polite"><span class="spin"></span><span id="busyText"></span><button class="x" id="busyClose" aria-label="Close">&times;</button></div>
 
 <section id="login" class="hidden">
   <h1>Roseberry Irrigation</h1>
@@ -1052,9 +1065,49 @@ setInterval(() => {
 
 function who() { return ($("who").value || "").trim() || "app"; }
 
+// What the busy bar says while a request is on its way, by action.
+function busyLabel(f) {
+  const z = f.Zone ? shortZone(f.Zone) : "";
+  return ({ start: `Starting ${z}`, stop: `Stopping ${z}`, run_queue: "Starting quick water",
+            stop_all: "Stopping everything", stop_program: "Stopping the program", run_program: "Starting the program",
+            rain_delay: "Setting the rain delay" })[f.Action] || "Sending";
+}
+
+let busyTimer = null, busyWatch = 0;
+function showBusy(text, kind = "") {
+  clearTimeout(busyTimer);
+  $("busy").className = "busy " + kind;
+  $("busyText").textContent = text;
+  if (kind === "ok") busyTimer = setTimeout(hideBusy, 4000);
+}
+function hideBusy() { clearTimeout(busyTimer); $("busy").className = "busy hidden"; busyWatch++; }
+
+// Follow one request until the shed PC has dealt with it (or a minute passes).
+async function watchRequest(id, label) {
+  const me = ++busyWatch, until = Date.now() + 60000;
+  while (Date.now() < until && me === busyWatch) {
+    await new Promise(r => setTimeout(r, 1500));
+    const { data } = await sb.from("irrigation_commands").select("Status,Result").eq("id", id).maybeSingle();
+    if (me !== busyWatch || !data) continue;
+    if (data.Status === "pending") showBusy(`${label}: waiting for the shed PC…`);
+    else if (data.Status === "sent") showBusy(`${label}: telling the controller…`);
+    else {
+      const good = ["done", "running"].includes(data.Status);
+      showBusy((good ? "✓ " : "✗ ") + (data.Result || data.Status), good ? "ok" : "bad");
+      load();
+      return;
+    }
+  }
+  if (me === busyWatch) showBusy(`${label}: no answer from the shed PC yet. It will happen when it's back.`, "bad");
+}
+
 async function request(fields) {
-  const { error } = await sb.from("irrigation_commands").insert({ ...fields, "Requested by": who() });
-  if (error) { alert("Couldn't send that request:\n" + error.message); return false; }
+  const label = busyLabel(fields);
+  showBusy(label + "…");
+  const { data, error } = await sb.from("irrigation_commands")
+    .insert({ ...fields, "Requested by": who() }).select("id").single();
+  if (error) { showBusy("✗ Couldn't send that request: " + error.message, "bad"); return false; }
+  watchRequest(data.id, label);
   await load();
   return true;
 }
@@ -1063,6 +1116,7 @@ document.addEventListener("click", async e => {
   const t = e.target.closest("button");
   if (!t) return;
   const d = t.dataset;
+  if (t.id === "busyClose") { hideBusy(); return; }
   if (d.tab) { tab = d.tab; editing = null; if (tab === "quick") renderQuick(); render(); window.scrollTo(0, 0); return; }
   if (d.start) {
     const z = state.zones.find(z => z.id === d.start);
