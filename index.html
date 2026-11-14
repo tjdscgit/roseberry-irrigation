@@ -242,6 +242,14 @@ nav.tabs svg { width:22px; height:22px; }
       <div id="pEvery" class="row hidden small">Every <select id="pEveryN" aria-label="Every how many days"><option>2</option><option>3</option><option>4</option><option>5</option><option>7</option><option>14</option></select> days, starting <input type="date" id="pAnchor" aria-label="Starting date"></div>
       <span class="field">Start times</span>
       <div id="pTimes" class="row"></div>
+      <details class="small">
+        <summary>Repeat through the day…</summary>
+        <div class="row" style="gap:6px;margin-top:8px">Every
+          <select id="pRepEvery" aria-label="Repeat every how many minutes"><option value="15">15 min</option><option value="20">20 min</option><option value="30">30 min</option><option value="45">45 min</option><option value="60" selected>hour</option><option value="90">1½ hours</option><option value="120">2 hours</option><option value="180">3 hours</option></select>
+          from <input type="time" id="pRepFrom" value="11:00" aria-label="First start"> to <input type="time" id="pRepTo" value="15:00" aria-label="Last start">
+          <button type="button" class="ghost" id="pRepFill">Fill in times</button></div>
+        <span class="muted">Replaces the start times above. For cooling down on hot days, pair it with "only when it's hotter than" below.</span>
+      </details>
     </section>
     <section class="card stack">
       <div class="between"><h2>Zones, in order</h2><span class="small muted" id="pTotal"></span></div>
@@ -251,6 +259,8 @@ nav.tabs svg { width:22px; height:22px; }
     <section class="card stack">
       <h2>Weather</h2>
       <div class="switchrow">Skip if this much rain has fallen today <span class="row" style="gap:6px"><input type="number" id="pRain" min="0" step="1" inputmode="decimal" placeholder="off" aria-label="Rain skip millimetres"> mm</span></div>
+      <div class="switchrow">Only water when it's hotter than <span class="row" style="gap:6px"><input type="number" id="pHeat" min="0" max="50" step="1" inputmode="decimal" placeholder="off" aria-label="Minimum temperature"> °C</span></div>
+      <span class="small muted">Checked against the farm weather station at each start time. Too cool, or no reading in the last 30 min: that start is skipped quietly.</span>
     </section>
     <section class="card stack">
       <h2>If something goes wrong</h2>
@@ -696,7 +706,8 @@ function renderPrograms() {
     const mins = steps.reduce((a, s) => a + Number(s.minutes || 0), 0);
     const running = live.some(r => r.program === p.id);
     const pill = running ? `<span class="pill blue">Running</span>` : p.Enabled ? `<span class="pill ok">On</span>` : `<span class="pill">Off</span>`;
-    const extra = p["Rain skip mm"] != null ? `Skips after ${p["Rain skip mm"]} mm of rain` : "Waters whatever the rain";
+    const extra = (p["Rain skip mm"] != null ? `Skips after ${p["Rain skip mm"]} mm of rain` : "Waters whatever the rain")
+      + (p["Min temp C"] != null ? ` · only above ${p["Min temp C"]}°C` : "");
     return `<button class="prog" data-edit="${esc(p.id)}">
       <div class="between"><b>${esc(p.Name)}</b>${pill}</div>
       <div class="small" style="color:var(--ink-2);margin-top:4px">${esc(describeWhen(p))}</div>
@@ -723,6 +734,7 @@ function openEditor(p) {
   $("pEveryN").value = String(editing["Every days"] || 2);
   $("pAnchor").value = editing["Anchor date"] || farmToday().iso;
   $("pRain").value = editing["Rain skip mm"] ?? "";
+  $("pHeat").value = editing["Min temp C"] ?? "";
   $("pRetry").value = editing["Retry minutes"] ?? 60;
   $("pNotify").checked = !!editing["Notify finish"];
   $("editRun").classList.toggle("hidden", !p.id);
@@ -757,7 +769,7 @@ function drawEditor() {
 
 function readEditor() {
   const every = document.querySelector("input[name=pMode]:checked").value === "every";
-  const rain = $("pRain").value.trim();
+  const rain = $("pRain").value.trim(), heat = $("pHeat").value.trim();
   return {
     Name: $("pName").value.trim(), Enabled: $("pEnabled").checked,
     Days: every ? [] : DAY_KEYS.filter(k => editing.Days.includes(k)),
@@ -766,6 +778,7 @@ function readEditor() {
     "Start times": [...new Set(editing["Start times"].filter(Boolean))].sort(),
     Steps: editing.Steps.map(s => ({ zone: s.zone, minutes: Number(s.minutes) })),
     "Rain skip mm": rain === "" ? null : Number(rain),
+    "Min temp C": heat === "" ? null : Number(heat),
     "Retry minutes": Math.max(0, Math.min(240, Number($("pRetry").value) || 0)),
     "Notify finish": $("pNotify").checked,
     "Updated at": new Date(realNow()).toISOString(), "Updated by": who(),
@@ -783,6 +796,7 @@ function checkProgram(p) {
   if (p.Enabled && !p["Start times"].length) return "Add a start time, or turn the program off.";
   if (p.Enabled && !p["Every days"] && !p.Days.length) return "Pick at least one day, or turn the program off.";
   if (p["Rain skip mm"] != null && !(p["Rain skip mm"] >= 0)) return "Rain skip must be 0 or more mm.";
+  if (p["Min temp C"] != null && !(p["Min temp C"] >= 0 && p["Min temp C"] <= 50)) return "Hotter than: enter 0 to 50 °C, or leave it blank.";
   return null;
 }
 
@@ -1232,6 +1246,14 @@ document.addEventListener("click", async e => {
   } else if (d.day) {
     editing.Days = editing.Days.includes(d.day) ? editing.Days.filter(x => x !== d.day) : [...editing.Days, d.day];
     drawEditor();
+  } else if (t.id === "pRepFill") {
+    const toMin = v => { const [h, m] = (v || "").split(":").map(Number); return h * 60 + m; };
+    const every = Number($("pRepEvery").value), from = toMin($("pRepFrom").value), to = toMin($("pRepTo").value);
+    if (!(from >= 0 && to >= from)) { alert("The last start must be the same as or after the first."); return; }
+    const times = [];
+    for (let m = from; m <= to; m += every) times.push(`${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`);
+    if (times.length > 48) { alert("That's more than 48 starts a day. Pick a longer gap or a shorter span."); return; }
+    editing["Start times"] = times; drawEditor();
   } else if (t.id === "addTime") {
     editing["Start times"].push(""); drawEditor();
   } else if (d.deltime != null) {
