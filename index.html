@@ -461,6 +461,13 @@ function controllable(controller) {
   const c = bridge()?.Raw?.control || {};
   return c[controller] !== false && controller in c;
 }
+function deviceOffline(kind) {
+  return state.devices.some(d => d.Kind === kind && !d.id.startsWith("mock-") && d.Online === false);
+}
+function offlineDevices() {
+  return state.devices.filter(d => !d.id.startsWith("mock-") && d.Online === false)
+    .map(d => d.Name || d.Kind || d.id);
+}
 function programsOn() { const r = bridge()?.Raw; return r?.programs_on ?? Array.isArray(r?.programs); }
 function runningPrograms() { return bridge()?.Raw?.programs || []; }
 function zoneName(id) { return state.zones.find(z => z.id === id)?.Name || ""; }
@@ -578,8 +585,13 @@ function renderToday() {
   $("todayDate").textContent = new Date(realNow()).toLocaleDateString("en-AU", { timeZone: FARM_TZ, weekday:"long", day:"numeric", month:"long" });
   const alive = bridgeAlive();
   const problems = state.alerts.filter(a => !a["Acknowledged at"]).length + (alive ? 0 : 1);
-  $("statusPill").className = "pill " + (problems ? "warn" : "ok");
-  $("statusPill").innerHTML = `<span class="dot"></span>${problems ? problems + " to look at" : "All systems OK"}`;
+  // A device that's offline stays flagged even after its alert has been marked "Seen".
+  const down = alive ? offlineDevices() : [];
+  const pillText = !alive ? "Shed PC not checking in"
+    : down.length ? `${down.join(", ")} offline`
+    : problems ? problems + " to look at" : "All systems OK";
+  $("statusPill").className = "pill " + (!alive || down.length ? "bad" : problems ? "warn" : "ok");
+  $("statusPill").innerHTML = `<span class="dot"></span>${esc(pillText)}`;
   $("banners").innerHTML = bannersHtml();
 
   // Watering now
@@ -598,18 +610,24 @@ function renderToday() {
     const next = pr?.next?.length ? `Next: ${pr.next.slice(0, 2).map(n => `${esc(shortZone(n.zone))} ${n.minutes} min`).join(", ")}${pr.next.length > 2 ? `, then ${pr.next.length - 2} more` : ""}` : "";
     const canStop = alive && controllable(z.Controller);
     const isStopping = stopping(z.id);
+    // Controller not answering: the timer can't be trusted, but its own timer still ends the run.
+    const lost = deviceOffline(z.Controller);
+    const endsAt = c?.["Started at"] && c?.Minutes ? new Date(new Date(c["Started at"]).getTime() + c.Minutes * 60000) : null;
+    const lostNote = lost ? `<div class="small" style="opacity:.95;margin-top:10px"><b>${esc(z.Controller)} offline – can't confirm.</b> It still turns this zone off by itself${endsAt ? ` at about ${fmtTime(endsAt.toISOString())}` : " when its run time ends"}.</div>` : "";
     cards.push(`<section class="now">
       <div class="between"><span class="label">Watering now</span><span class="small" style="opacity:.9">${ctx}</span></div>
       <div class="between" style="align-items:flex-end;margin-top:10px">
         <div><div class="zone">${esc(z.Name)}</div><div class="small" style="opacity:.9">${esc(z.Controller)}${c?.["Started at"] ? " · started " + fmtTime(c["Started at"]) : seen(z.id)?.since_start ? " · started " + fmtTime(seen(z.id).started) : ""}</div></div>
-        ${w.left != null ? `<span class="clock" data-left="${realNow() + w.left * 1000}">${mmss(w.left)}</span>`
+        ${lost ? `<span class="clock" style="font-size:20px;text-align:right">can't<br>confirm</span>`
+          : w.left != null ? `<span class="clock" data-left="${realNow() + w.left * 1000}">${mmss(w.left)}</span>`
           : seen(z.id) ? `<span class="clock" style="text-align:right">${soFar(z.id)}<span class="small" style="display:block;font-weight:400;opacity:.85">${seen(z.id).since_start === false ? "at least, " : ""}so far</span></span>` : ""}
       </div>
       ${pct != null ? `<div class="bar"><div style="width:${pct.toFixed(0)}%"></div></div>` : `<div style="height:12px"></div>`}
       <div class="row">${isStopping ? `<span class="pill">Stopping…</span>`
         : pr ? `<button data-stopprog="${esc(pr.program)}" ${canStop ? "" : "disabled"}>Stop program</button><button class="alt" data-stop="${esc(z.id)}" ${canStop ? "" : "disabled"}>Skip to next zone</button>`
         : `<button data-stop="${esc(z.id)}" ${canStop ? "" : "disabled"}>Stop</button>`}</div>
-      ${next ? `<div class="small" style="opacity:.9;margin-top:10px">${next}</div>` : ""}
+      ${lostNote}
+      ${next ?`<div class="small" style="opacity:.9;margin-top:10px">${next}</div>` : ""}
     </section>`);
   }
   // A program between zones (waiting for the next to start) still shows.
@@ -617,8 +635,9 @@ function renderToday() {
     if (pr.status === "waiting" && !cards.some(h => h.includes(`data-stopprog="${esc(pr.program)}"`))) {
       cards.push(`<section class="now"><div class="between"><span class="label">Program under way</span><span class="small">${esc(pr.name)} · zone ${pr.step} of ${pr.of}</span></div>
         <div class="zone" style="margin-top:8px">Next: ${esc(zoneName(pr.zone))}</div>
-        <div class="small" style="opacity:.9">${esc(pr.note || "starting shortly")}</div>
-        <div class="row" style="margin-top:12px"><button data-stopprog="${esc(pr.program)}" ${alive ? "" : "disabled"}>Stop program</button></div></section>`);
+        <div class="small" style="opacity:.9">${esc(pr.note || "starting shortly")}${/offline/.test(pr.note || "") && pr.gives_up
+          ? ` · gives up at ${fmtTime(pr.gives_up)} if it isn't back (nothing starts after that)` : ""}</div>
+        <div class="row" style="margin-top:12px"><button data-stopprog="${esc(pr.program)}" ${alive ? "" : "disabled"}>${pr.program.startsWith("quick-") ? "Cancel" : "Stop program"}</button></div></section>`);
     }
   }
   $("nowCards").innerHTML = cards.join("") || `<section class="card between"><span class="muted">Nothing watering right now</span></section>`;
