@@ -207,6 +207,7 @@ nav.tabs svg { width:22px; height:22px; }
         <button data-tab="quick">Quick water</button>
         <button id="runProgramBtn">Run a program now</button>
         <button id="rainDelayBtn">Rain delay…</button>
+        <button id="snoozeBtn">Snooze programs…</button>
         <button id="stopAll" class="danger">Stop everything</button>
       </div>
     </section>
@@ -506,6 +507,19 @@ function soFar(zoneId) {
 
 // What's in the way of watering these zones: something watering on the same Rain Bird
 // (one station at a time) or the same valve, or a program between zones.
+// Snooze: how long, and what happens to programs missed meanwhile.
+function askSnooze() {
+  const d = $("snoozeDlg");
+  return new Promise(resolve => {
+    const done = v => { d.close(); resolve(v); };
+    const mins = () => Math.round(Number($("snoozeHours").value) * 60);
+    $("snoozeCatch").onclick = () => done({ minutes: mins(), mode: "catch_up" });
+    $("snoozeSkip").onclick = () => done({ minutes: mins(), mode: "skip" });
+    $("snoozeCancel").onclick = () => done(null);
+    d.showModal();
+  });
+}
+
 function clashWith(zoneIds) {
   const zoneOf = id => state.zones.find(z => z.id === id);
   const rb = zoneIds.some(id => zoneOf(id)?.Controller === "Rain Bird");
@@ -571,6 +585,12 @@ function bannersHtml() {
   if (!alive) out.push(`<div class="banner crit"><b>The shed PC isn't checking in</b>${b?.["Last seen"] ? ` (last heard ${ago(b["Last seen"])})` : ""}. Requests wait and then expire. Anything already watering still stops on the controller's own timer.</div>`);
   if (b?.Raw?.dry_run) out.push(`<div class="banner warn">Dry run: nothing is really started or stopped.</div>`);
   for (const p of b?.Raw?.pretend || []) out.push(`<div class="banner info">${esc(p)} is a pretend device.</div>`);
+  const sn = b?.Raw?.snooze;
+  if (sn) {
+    const after = sn.mode === "catch_up" ? "then runs what was missed" : "then skips what was missed";
+    const missed = sn.missed?.length ? ` Missed so far: ${esc([...new Set(sn.missed)].join(", "))}.` : "";
+    out.push(`<div class="banner warn"><b>Programs snoozed until ${fmtTime(sn.until)}</b>, ${after}. Quick water and manual starts still work.${missed} <button id="endSnooze">End snooze now</button></div>`);
+  }
   for (const a of state.alerts) {
     const cls = a.Severity === "critical" ? "crit" : a.Severity === "warning" ? "warn" : "info";
     const ack = a["Acknowledged at"] ? `<span class="small"> · seen by ${esc(a["Acknowledged by"] || "someone")}</span>`
@@ -1051,7 +1071,9 @@ function describeCommand(c) {
   const prog = state.programs.find(p => p.id === c.Program)?.Name || "program";
   const what = c.Action === "start" ? `Start for ${c.Minutes} min` : c.Action === "stop" ? "Stop"
     : c.Action === "stop_all" ? "Stop everything" : c.Action === "run_program" ? `Run ${prog}`
-    : c.Action === "stop_program" ? `Stop ${prog}` : `Rain delay ${c.Days} day(s)`;
+    : c.Action === "stop_program" ? `Stop ${prog}`
+    : c.Action === "snooze" ? (c.Minutes ? `Snooze programs ${c.Minutes / 60} h (${c.Mode === "skip" ? "skip" : "catch up"})` : "End snooze")
+    : c.Action === "run_queue" ? "Quick water" : `Rain delay ${c.Days} day(s)`;
   const words = { pending: "waiting for the shed PC", sent: "being sent", running: "running",
                   done: "done", failed: "failed", rejected: "refused", expired: "expired" };
   return `${what}: ${words[c.Status] || c.Status}${c.Result && c.Status !== "pending" ? " · " + c.Result : ""}`;
@@ -1115,7 +1137,7 @@ function busyLabel(f) {
   const z = f.Zone ? shortZone(f.Zone) : "";
   return ({ start: `Starting ${z}`, stop: `Stopping ${z}`, run_queue: "Starting quick water",
             stop_all: "Stopping everything", stop_program: "Stopping the program", run_program: "Starting the program",
-            rain_delay: "Setting the rain delay" })[f.Action] || "Sending";
+            rain_delay: "Setting the rain delay", snooze: f.Minutes ? "Snoozing programs" : "Ending the snooze" })[f.Action] || "Sending";
 }
 
 let busyTimer = null, busyWatch = 0;
@@ -1201,6 +1223,13 @@ document.addEventListener("click", async e => {
     const n = Number(days);
     if (!(Number.isInteger(n) && n >= 0 && n <= 14)) { alert("Enter a whole number from 0 to 14."); return; }
     await request({ Action: "rain_delay", Days: n });
+  } else if (t.id === "snoozeBtn") {
+    const pick = await askSnooze();
+    if (pick) await request({ Action: "snooze", Minutes: pick.minutes, Mode: pick.mode });
+  } else if (t.id === "endSnooze") {
+    if (!confirm("End the snooze now? Programs go back on straight away.")) return;
+    t.disabled = true;
+    await request({ Action: "snooze", Minutes: 0 });
   } else if (t.id === "runProgramBtn") {
     const list = state.programs.filter(p => (p.Steps || []).length);
     const pick = prompt("Run which program now?\n" + list.map((p, i) => `${i + 1}. ${p.Name}`).join("\n"), "1");
@@ -1379,6 +1408,20 @@ sb.auth.getSession().then(({ data }) => data.session ? startApp().catch(showErro
   <p class="small muted" id="clashNowNote"></p>
   <button class="alt big" id="clashAfter"></button>
   <button class="plain" id="clashCancel">Cancel</button>
+</dialog>
+<dialog id="snoozeDlg" class="clash">
+  <h3>Snooze programs</h3>
+  <p class="small">For fertigating and the like. While snoozed, no program starts, and one already watering pauses. Quick water and manual starts still work. The Rain Bird's own programs aren't affected (use Rain delay for those).</p>
+  <label class="small" style="display:block;margin-top:12px">How long
+    <select id="snoozeHours" style="width:100%;margin-top:4px;min-height:44px">
+      <option value="0.5">30 minutes</option><option value="1">1 hour</option>
+      <option value="2" selected>2 hours</option><option value="3">3 hours</option>
+      <option value="4">4 hours</option><option value="6">6 hours</option>
+      <option value="8">8 hours</option><option value="12">12 hours</option><option value="24">24 hours</option>
+    </select></label>
+  <button class="primary big" id="snoozeCatch">Snooze, then run what was missed</button>
+  <button class="alt big" id="snoozeSkip">Snooze, then skip what was missed</button>
+  <button class="plain" id="snoozeCancel">Cancel</button>
 </dialog>
 </body>
 </html>
