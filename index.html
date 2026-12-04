@@ -673,16 +673,33 @@ function renderToday() {
       const mins = steps.reduce((a, s) => a + Number(s.minutes || 0), 0);
       const cmds = state.commands.filter(c => c["Program run"] === key);
       const live = progs.find(r => r.key === key);
-      let status, cls = "muted";
+      let status, cls = "muted", detail = "";
       if (live) { status = "Running"; cls = "blue-t"; }
-      else if (cmds.length) { status = cmds.some(c => ["failed", "rejected", "expired"].includes(c.Status)) ? "Had problems" : "Done"; cls = status === "Done" ? "ok-t" : "bad-t"; }
+      else if (cmds.length) {
+        // Per zone: what it really ran, added up over retries and top-ups.
+        const short = [], dry = [];
+        for (const s of steps) {
+          const mine = cmds.filter(c => c.Zone === s.zone && c.Action === "start");
+          if (!mine.length) continue;
+          const ran = mine.reduce((a, c) => a + Number((/ran ([\d.]+) min/.exec(c.Result || "") || [])[1] || 0), 0);
+          const why = (/\(([^)]*)\)\s*$/.exec(mine.filter(c => c.Status === "done").pop()?.Result || "") || [])[1];
+          if (!mine.some(c => c.Status === "done")) dry.push(shortZone(s.zone));
+          else if (ran < Number(s.minutes) - 0.5) short.push(`${shortZone(s.zone)} ${Math.round(ran)} of ${s.minutes} min${why ? " (" + why + ")" : ""}`);
+        }
+        if (dry.length || short.length) {
+          status = dry.length ? `${dry.length} didn't water` : `${short.length} short`;
+          cls = "bad-t";
+          detail = [dry.length ? `Didn't water: ${dry.join(", ")}` : "", short.length ? `Short: ${short.join(", ")}` : ""].filter(Boolean).join(" · ");
+        } else { status = "Done"; cls = "ok-t"; }
+      }
       else if (time <= t.hm) { status = "Didn't run"; cls = "warn-t"; }
       else status = "Waiting";
       const rainFlag = !cmds.length && !live && p["Rain skip mm"] != null && rain != null && time > t.hm;
       const sub = `${steps.map(s => shortZone(s.zone)).slice(0, 4).join(", ")}${steps.length > 4 ? "…" : ""} · ${mins} min`;
       items.push({ time, html: `<div class="plan ${rainFlag ? "flag" : ""}"><span class="t">${esc(time)}</span>
         <div style="flex:1"><div style="font-weight:600">${esc(p.Name)}</div><div class="small ${rainFlag ? "warn-t" : "muted"}">${rainFlag
-          ? `Skips if today's rain reaches ${p["Rain skip mm"]} mm (${Number(rain).toFixed(1)} mm so far)` : esc(sub)}</div></div>
+          ? `Skips if today's rain reaches ${p["Rain skip mm"]} mm (${Number(rain).toFixed(1)} mm so far)` : esc(sub)}</div>${detail
+          ? `<div class="small bad-t">${esc(detail)}</div>` : ""}</div>
         <span class="small ${cls}" style="font-weight:600">${status}</span></div>` });
     }
   }
