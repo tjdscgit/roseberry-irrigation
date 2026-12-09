@@ -1,0 +1,521 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Fertigation · Roseberry</title><link rel="icon" href="icon.svg" type="image/svg+xml"><script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script><link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet"><style id="css">
+/* VOICE: a shed tool — plain, exact, quick to read with wet hands.
+   IDEA: the 200 L drum and its dipstick, marked with each run's switch level.
+   PICTURE: the drum drawn live, coloured bands per run, switch levels beside it.
+   COLOUR and TYPE: eucalypt-dark header, white working ground, water blue, safety-yellow accent; Barlow Condensed + Barlow.
+   LAYOUT: tabs Run / Pairing / Setup / Products; result + drum first, then steps, warnings, inputs. */
+:root{color-scheme:light dark;--bg:light-dark(#f5f5f0,#0f1512);--paper:light-dark(#fff,#18201c);--ink:light-dark(#15201a,#e7ece8);--mute:light-dark(#5a655f,#9aa59f);--line:light-dark(#dcdcd2,#2b3631);--deep:light-dark(#17392b,#0b1d15);--onDeep:#eef3ee;--acc:#f2b705;--water:#2b7bb9;--stop:light-dark(#b8382a,#ef6b5b);--caut:light-dark(#9a6a00,#f2b705);--ok:light-dark(#257a4b,#5cc489);--chip:light-dark(#eef0ea,#222c27)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Barlow,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Barlow Condensed",Barlow,sans-serif;line-height:1.05;margin:0;text-wrap:balance}
+h1{font-size:30px}h2{font-size:26px;margin-bottom:10px}h3{font-size:20px}
+header{background:var(--deep);color:var(--onDeep);padding:14px max(4vw,14px) 0}
+.top{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.top small{color:#b9c9bf;display:block;font-size:14px}
+nav{display:flex;gap:4px;margin-top:12px;overflow-x:auto}
+nav a{color:#cfdcd3;text-decoration:none;padding:10px 16px;font:600 17px "Barlow Condensed",sans-serif;border-radius:8px 8px 0 0;flex:none}
+nav a[aria-current]{background:var(--bg);color:var(--ink)}
+main{max-width:1240px;margin:0 auto;padding:18px max(4vw,14px) 60px}
+.card{background:var(--paper);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:14px}
+.grid2{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);gap:14px;align-items:start}
+@media(max-width:860px){.grid2{grid-template-columns:minmax(0,1fr)}}
+.gridR{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.35fr);gap:14px;align-items:start}@media(max-width:860px){.gridR{grid-template-columns:minmax(0,1fr)}}
+.run{border:1px solid var(--line);border-left:6px solid;border-radius:10px;padding:12px 14px;margin:10px 0}
+.verdict{font:700 22px 'Barlow Condensed',sans-serif;padding:2px 12px;border-radius:8px}
+.flow{font:700 30px 'Barlow Condensed',sans-serif}
+.meter{position:relative;height:16px;border-radius:8px;overflow:hidden;margin:8px 0 2px}.meter span{position:absolute;top:0;bottom:0}.meter i{position:absolute;top:-2px;bottom:-2px;width:4px;margin-left:-2px;background:var(--ink);border-radius:2px;box-shadow:0 0 0 2px var(--paper)}
+.mscale{position:relative;height:16px;font-size:12px;color:var(--mute);margin-bottom:8px}.mscale span{position:absolute;transform:translateX(-50%)}
+.params{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 14px;margin:10px 0 0;font-size:15px}.params dt{color:var(--mute)}.params dd{margin:0;font-weight:600}
+.agrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:0 8px}.agrid .area.on{grid-column:1/-1}.agrid .area:not(.on) .hd{flex-direction:column;align-items:flex-start;gap:0}.agrid .area:not(.on) .hd>span{padding-left:32px;white-space:nowrap}.agrid .area:not(.on){padding:8px 10px}.area .hd label input{flex:none}.area .hd label{white-space:nowrap}
+.jump{display:none}@media(max-width:860px){.jump{display:block;position:sticky;bottom:10px;text-align:center;z-index:4;margin-top:-8px}.jump button{box-shadow:0 4px 14px rgba(0,0,0,.25)}}
+#results{scroll-margin-top:10px}
+.mixrow{border-bottom:1px solid var(--line);padding:10px 0}.mixrow .chips{margin-top:6px}
+.tl td:first-child{}.tl td{vertical-align:middle}
+.hero{display:flex;flex-wrap:wrap;gap:18px;align-items:center}.hero>div:first-child{flex:1 1 240px}.hero>.fig{flex:1 1 260px;max-width:340px}
+@media(max-width:600px){.hero{grid-template-columns:minmax(0,1fr)}}
+.big{font:700 clamp(40px,7vw,60px)/1 "Barlow Condensed",sans-serif}
+.big small{font-size:22px;color:var(--mute);font-weight:600}
+.mute{color:var(--mute)}.sm{font-size:14px}
+.fig{position:relative;height:300px}.fig svg{position:absolute;inset:0;width:100%;height:100%}
+button,.btn{font:600 16px Barlow,sans-serif;min-height:44px;padding:8px 14px;border-radius:9px;border:1px solid var(--line);background:var(--paper);color:var(--ink);cursor:pointer}
+button.pri{background:var(--deep);color:var(--onDeep);border-color:var(--deep)}
+button.acc{background:var(--acc);color:#1b1600;border-color:var(--acc)}
+button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+input,select,textarea{font:16px Barlow,sans-serif;min-height:40px;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:var(--paper);color:var(--ink);width:100%}
+input[type=checkbox]{width:22px;height:22px;min-height:0;accent-color:var(--water)}
+label.f{display:block;font-size:14px;color:var(--mute)}label.f input,label.f select{margin-top:2px}
+.fields{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.area{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:8px 0;background:var(--paper)}
+.area.on{border-color:var(--water);box-shadow:inset 4px 0 0 var(--water)}
+.area .hd{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.area .hd label{display:flex;gap:10px;align-items:center;font-weight:600;cursor:pointer}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.chip{min-height:36px;padding:4px 10px;font-size:14px;border-radius:18px;background:var(--chip)}
+.chip[aria-pressed=true]{background:var(--water);color:#fff;border-color:var(--water)}
+.bedrow{display:flex;gap:6px;align-items:center;margin-top:6px;flex-wrap:wrap}.bedrow b{width:52px;font-size:14px}
+.bedrow .chip{min-height:32px;padding:2px 10px}
+table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:14px;color:var(--mute);font-weight:600}td.n,th.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.scroll{overflow-x:auto}
+.warn{padding:9px 12px;border-radius:8px;margin:6px 0;border-left:4px solid;background:var(--chip);font-size:15px}
+.warn.stop{border-color:var(--stop)}.warn.caution{border-color:var(--caut)}.warn.info{border-color:var(--water)}
+.tag{display:inline-block;font-size:13px;font-weight:600;padding:1px 8px;border-radius:10px}
+.t-ok{background:color-mix(in srgb,var(--ok) 18%,transparent);color:var(--ok)}
+.t-caution{background:color-mix(in srgb,var(--caut) 20%,transparent);color:var(--caut)}
+.t-stop{background:color-mix(in srgb,var(--stop) 18%,transparent);color:var(--stop)}
+ol.steps{padding-left:22px;margin:0}ol.steps li{margin:7px 0}
+.sw{display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:-1px;margin-right:6px}
+.mat td,.mat th{text-align:center;font-size:14px;padding:6px 4px;min-width:62px}
+.mat td.c{cursor:pointer;border:2px solid var(--paper);border-radius:6px}
+.savebar{position:sticky;bottom:0;background:var(--deep);color:var(--onDeep);padding:10px max(4vw,14px);display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;z-index:5}
+.hide{display:none!important}
+details summary{cursor:pointer;font-weight:600;min-height:32px}
+textarea{min-height:120px;font:13px ui-monospace,monospace}
+@media(max-width:600px){table{font-size:14px}.stack thead{display:none}.stack tr{display:grid;padding-block:8px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;color:var(--mute);font-size:13px}.stack td:empty{display:none}}
+@media(prefers-reduced-motion:no-preference){.fill{transition:height .4s ease,y .4s ease}}
+</style><script id="lbl">new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script></head><body><div id="root"></div><script type="text/plain" id="main">
+{
+const $=s=>document.querySelector(s);
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const RUNC=['#2b7bb9','#e07b2a','#3f9c6a','#a2477e','#6c5bc4','#8a6d3b','#d14b4b','#2a9d9d'];
+const TAGS={noN:'Watch nitrogen',noP:'Watch phosphorus',noBoron:'Recent boron applied',halfBoron:'Under a roof (boron builds up)',pShort:'P-short'};
+let S=window.__FERT.S;const SB=window.__FERT.sb,ZONES=window.__FERT.zones||[];let DBAT=window.__FERT.at;
+const DEF_NOZ=[{name:'Xcel-Wobbler — gold',type:'overhead',rate:4.65,src:'Hunter catalogue at 1.72 bar; F and H measured 4.4–4.7 per head'},{name:'Xcel-Wobbler — lavender',type:'overhead',rate:5.18,src:'Measured on Plot D, 20 Nov (46.6 L/min ÷ 9 heads)'},{name:'NaanDan 5022 SD, 3.0 mm red',type:'overhead',rate:10,src:'Approx. 80 L/min ÷ 8 heads'},{name:'Rivulis T-Tape 8 mil 16 mm, 30 cm',type:'drip',rate:340,src:'Tape rating, L/h per 100 m'},{name:'T-Tape 16 mm, 1 L/h emitters at 30 cm',type:'drip',rate:333,src:'I Block tunnel tape, L/h per 100 m'}];
+const DEF_INJ=[{name:'Mazzei 878-03 (1")',through:43,draw:2,outLo:30,outHi:35,note:'Passes ~43 L/min at ~48 psi in. Measured on F (lavender, 50 L/min): barely draws — under 1 L/min.'},{name:'HR VENTURI-5 (20 mm)',through:27,draw:1.6,outLo:32,outHi:35,note:'Passes ~27 L/min at ~48 psi in, draws ~1.5–1.8 L/min. Needs ≥10 psi drop in→out (outlet ≤38 psi). Float missing — read the draw off the dipstick.'}];
+const PB_LIST=['AB','Back Paddock A','Back Paddock B','Back Paddock C','C','D','E','F','G','GH-1','GH-2','GH-3','GH-4','GH-5','H','I'];
+const PB_DEF={D:'D',E:'E',F:'F',G:'G',H:'H',ABS:'AB',ABN:'AB',C:'C',IS:'I',IN:'I',BP:'',GH1:'GH-1',GH2:'GH-2',GH3:'GH-3',GH4:'GH-4',GH5:'GH-5'};
+const SN_DEF={manganeseE:'Manganese Liquid',nutrisea:'Nutrisea',silicalb:'Sili-Cal (B)',bam:'BAM',phoslife:'Phos-Life',trikelp:'Kelp',fulvicpowder:'Fulvic',fastfulvic:'Fulvic',supak30:'Supa-K',krich:'K-Rich',gyplife:'Gyp-Life',aminomax:'Amino-Max',rapidcal:'Rapid-Cal',rapidphos:'Rapid-Phos',boronE:'Boron Liquid'};
+const migrate=()=>{const I=S.injector;if(!S.products.some(p=>p.id==='manganeseE'))S.products.push({id:'manganeseE',name:'Manganese Essentials',brand:'NTS Farm Essentials',analysis:'10.96% Mn (fulvic/amino chelated), 6.52% S; pH 2.5–3.5',unit:'mL',fertMin:3,fertMax:7,def:30,order:42,tags:['Mn','SO4','acidic','restricted'],minDil:0,rateNote:'Label fertigation, vegetables: 3–7 L/ha, twice before flowering or as required',notes:'Stir well. Not with soluble calcium or phosphate inputs. Don\'t pre-mix or store diluted. ACO restricted: only for a documented or observed need, with a plan to avoid Mn imbalance.',excluded:'',needsLabel:false,alan:null,presets:[['Label low',3],['Label mid',5],['Label max',7]],sprayName:'Manganese Liquid'});if(!S.injectors)S.injectors=DEF_INJ.map(n=>({...n}));if(!I.active)I.active=S.injectors[0].name;S.areas.forEach(a=>{if(a.plannerBlock==null)a.plannerBlock=PB_DEF[a.id]??'';if(a.plannerBeds==null)a.plannerBeds=''});S.products.forEach(p=>{delete p.plannerName;if(p.sprayName==null)p.sprayName=SN_DEF[p.id]||''});
+ if(I.dripBar==null){I.dripBar=3.6;I.dripOutLo=31;I.dripOutHi=34}
+ if(I.mixMin==null){I.mixMin=10;I.changeMin=2}if(I.marks==null){I.marks={};I.rulerBase=I.rulerBase??0;['markL1','markL2','markCm1','markCm2'].forEach(k=>delete I[k])}if(I.margin==null){I.margin=12;I.edge=3;I.pairMax=90;delete I.sweetLo;delete I.sweetHi}if(!S.nozzles)S.nozzles=DEF_NOZ.map(n=>({...n}));S.areas.forEach(a=>{if(a.nozzle==='Xcel-Wobbler HA Gold')a.nozzle='Xcel-Wobbler — gold'})};
+let note='';
+try{const ls=JSON.parse(localStorage.getItem('fert-state')||'null');if(!window.__FERT.offline&&ls&&ls.savedAt&&ls.savedAt>(S.savedAt||'')){S=ls;note='Using changes saved on this device that didn\'t reach the farm database. Press Save settings to share them.';window.__FERT.localNewer=1}}catch(e){}
+if(window.__FERT.offline)note='Offline — showing the copy saved on this device. Settings changes and logging need a connection.';
+migrate();
+let SEL;try{SEL=JSON.parse(localStorage.getItem('fert-sel')||'null')}catch(e){}
+if(!SEL||!SEL.items)SEL={recipe:'mix2a',items:S.recipes[0].items.map(i=>({...i})),areas:{},drumV:'',draws:{}};
+let dirty=!!window.__FERT.localNewer;
+const keepSel=()=>{try{localStorage.setItem('fert-sel',JSON.stringify(SEL))}catch(e){}};
+const P=id=>S.products.find(p=>p.id===id);
+const INJ=()=>S.injectors.find(x=>x.name===S.injector.active)||S.injectors[0];
+const barFor=type=>type==='drip'?(+S.injector.dripBar||+S.injector.fertBar):+S.injector.fertBar;
+const inPsiAt=bar=>bar*14.5-(+S.injector.filterLossPsi||0);
+const QAt=bar=>+INJ().through*Math.sqrt(Math.max(1,inPsiAt(bar))/Math.max(1,inPsiAt(+S.injector.fertBar)));
+const runBar=items=>items.length===1&&+items[0].a.runBar?+items[0].a.runBar:barFor(items[0].a.type);
+const testedOf=items=>items.length===1&&items[0].a.tested?items[0].a:null;
+const outTarget=type=>type==='drip'?[+S.injector.dripOutLo||31,+S.injector.dripOutHi||34]:[+INJ().outLo,+INJ().outHi];
+const A=id=>S.areas.find(a=>a.id===id);
+const r1=x=>Math.round(x*10)/10;
+const fmtAmt=(v,u)=>u==='g'?(v>=1000?r1(v/1000)+' kg':Math.round(v)+' g'):(v>=1000?(Math.round(v/10)/100)+' L':Math.round(v)+' mL');
+
+/* ---------- engine (pure maths; portable to the Planner) ---------- */
+const E={
+ lpmLine:a=>a.bedLen*a.tapeLph100/6000,
+ heads:a=>a.laterals.reduce((t,l)=>t+(+l.heads||0),0)||1,
+ defSel(a){return a.type==='drip'?{on:false,run:0,lines:Array.from({length:a.beds},()=>Array(a.linesPerBed).fill(true))}:{on:false,run:0,lat:a.laterals.map(l=>!!l.on)}},
+ norm(a,s){if(a.type==='drip'){s.lines=Array.from({length:a.beds},(_,b)=>Array.from({length:a.linesPerBed},(_,k)=>s.lines?.[b]?.[k]??true))}else{s.lat=a.laterals.map((l,i)=>s.lat?.[i]??!!l.on)}return s},
+ active(a,s){
+  if(a.type==='drip'){const l1=E.lpmLine(a);let area=0,flow=0;const per=[];
+   for(let b=0;b<a.beds;b++){const n=(s.lines?.[b]||[]).filter(Boolean).length;per.push(n);if(n){area+=a.bedWidth*a.bedLen;flow+=n*l1}}
+   return{area,flow,per}}
+  const tot=E.heads(a),on=a.laterals.reduce((t,l,i)=>t+(s.lat?.[i]?(+l.heads||0):0),0);
+  const I=S.injector,k=Math.sqrt((+I.fertBar||1)/(+a.flowBar||+I.normalBar||+I.fertBar||1));return{area:a.beds*a.bedLen*a.pitch*on/tot,flow:(+a.flow||0)*k*on/(+a.flowHeads||tot),on,tot}},
+ verdict(f,type,items){const ta=items&&testedOf(items);if(ta)return{k:'part',lvl:'ok',tested:1,t:`Tested: draws ${ta.draw||'?'} L/min at ${runBar(items)} bar, mainline ${ta.mainline==='shut'?'fully shut':'part-open'}${ta.outPsi?`, out ${ta.outPsi} psi`:''}`,s:'Will draw (tested)',c:.2};const I=S.injector,Q=Math.round(QAt(barFor(type))*10)/10,ok=Q+(+I.margin),edge=Q+(+I.edge);
+  if(f>I.pairMax)return{k:'high',lvl:'stop',t:`Over ${I.pairMax} L/min — more than the pump holds pressure for`,s:'Too much flow',c:99};
+  if(f>=ok)return{k:'part',lvl:'ok',t:`${r1(f-Q)} L/min goes past the injector through the part-open mainline — room to pull the outlet down`,s:'Will draw',c:.3+Math.abs(f-(ok+I.pairMax)/2)/100};
+  if(f>=edge)return{k:'marginal',lvl:'caution',t:`Only ${r1(f-Q)} L/min more than the injector passes — on the edge, expect a slow draw`,s:'Marginal',c:2.5+(ok-f)/4};
+  return{k:'low',lvl:'stop',t:f<Q?`Takes less than the ${Q} L/min the injector passes — it can't draw, whatever the valves or pressure`:`Barely more than the ${Q} L/min the injector passes — it won't draw`,s:"Won't draw",c:6+(ok-f)/4}},
+ group(items){const Ar=items.reduce((t,i)=>t+i.act.area,0),F=items.reduce((t,i)=>t+i.act.flow,0);
+  const even=items.map(i=>F&&Ar&&i.act.area?(i.act.flow/F)/(i.act.area/Ar)*100:100);
+  return{area:Ar,flow:F,even,dev:Math.max(0,...even.map(e=>Math.abs(e-100)))}},
+ cost(items){if(new Set(items.map(i=>i.a.type)).size>1)return Infinity;const g=E.group(items),v=E.verdict(g.flow,items[0].a.type,items);
+  const tol=S.injector.unevenTol;return 1+v.c+2.5*(items.length-1)+(items.length>1?(g.dev>tol?3+g.dev/5:g.dev/10):0)},
+ suggest(items){const n=items.length;if(!n)return[];if(n>16)return items.map(i=>[i]);
+  const max=S.injector.maxPerRun,full=(1<<n)-1,subs=Array.from({length:n},()=>[]);
+  for(let m=1;m<=full;m++){let c=0,x=m;while(x){c+=x&1;x>>=1}if(c>max)continue;
+   const g=[];for(let i=0;i<n;i++)if(m>>i&1)g.push(items[i]);const k=E.cost(g);if(k<Infinity)subs[Math.log2(m&-m)].push([m,k])}
+  const dp=new Float64Array(full+1).fill(Infinity),ch=new Int32Array(full+1);dp[0]=0;
+  for(let m=1;m<=full;m++){const lo=Math.log2(m&-m);for(const[s,k]of subs[lo]){if((s&m)!==s)continue;const v=k+dp[m^s];if(v<dp[m]){dp[m]=v;ch[m]=s}}}
+  if(!isFinite(dp[full]))return items.map(i=>[i]);
+  const out=[];let m=full;while(m){const s=ch[m];out.push(items.filter((_,i)=>s>>i&1));m^=s}return out},
+ plan(){
+  const I=S.injector,W=[];const warn=(lvl,t)=>{if(!W.some(w=>w.t===t))W.push({lvl,t})};
+  const sel=S.areas.filter(a=>SEL.areas[a.id]?.on).map(a=>{const s=E.norm(a,SEL.areas[a.id]);return{a,s,act:E.active(a,s)}}).filter(x=>x.act.area>0);
+  const items=SEL.items.map(i=>({...i,p:P(i.p)})).filter(i=>i.p&&+i.r>0);
+  if(!sel.length)return{empty:true,W,items};
+  if(SEL.auto!==false)E.suggest(sel).forEach((g,i)=>g.forEach(x=>{x.s.run=i+1}));
+  const byRun={};sel.forEach(x=>{(byRun[x.s.run||99]||=[]).push(x)});
+  const runs=Object.keys(byRun).sort((a,b)=>a-b).map((k,i)=>{const g=E.group(byRun[k]);return{key:k,n:i+1,items:byRun[k],...g,v:E.verdict(g.flow,byRun[k][0].a.type,byRun[k]),col:RUNC[i%RUNC.length]}});
+  const AT=runs.reduce((t,r)=>t+r.area,0);
+  sel.forEach(x=>{const r=runs.find(r=>r.items.includes(x));x.dose=r.even[r.items.indexOf(x)]});
+  const prods=items.map(i=>({...i,total:+i.r*AT/100}));
+  let vDil=0;prods.forEach(x=>{if(x.p.minDil)vDil=Math.max(vDil,x.total/1000*x.p.minDil)});
+  runs.forEach(r=>{r.share=r.area/AT;const one=r.items.length===1?r.items[0].a.draw:null;const d=+SEL.draws[r.items.map(i=>i.a.id).join('+')]||+one||0;r.draw=d||+INJ().draw||I.defaultDraw;r.drawSrc=d?'measured':'default'});
+  const need=Math.max(...runs.map(r=>I.minInject*r.draw/r.share));
+  let V=+SEL.drumV||Math.min(I.drumMax,Math.max(20,Math.ceil(Math.max(need,vDil)/5)*5));
+  if(vDil>I.drumMax)warn('stop',`Too concentrated for one ${I.drumMax} L drum (needs ${Math.ceil(vDil)} L of water for safe dilution). Split into two batches.`);
+  else if(V<vDil)warn('stop',`Drum fill ${V} L is below the ${Math.ceil(vDil)} L the label dilution limits need.`);
+  let cum=0;runs.forEach((r,i)=>{r.stock=V*r.share;cum+=r.stock;r.level=Math.max(0,V-cum);r.inject=r.stock/r.draw;
+   r.throttle=r.inject<I.minInject?r.stock/I.minInject:null;r.injMin=Math.max(r.inject,I.minInject*(r.throttle?1:0));
+   const drip=r.items[0].a.type==='drip';r.flush=drip?I.flushDrip:(I.flushMode==='irrigate'?0:I.flushMm*r.area/r.flow);r.prewet=i===0?(drip?I.prewetDrip:I.prewetOverhead):0});
+  const last=runs[runs.length-1];const rinse=I.rinseL/(last.throttle||last.draw);
+  const total=runs.reduce((t,r)=>t+r.prewet+r.injMin+r.flush,0)+rinse;
+  /* rules */
+  const has=t=>items.filter(i=>i.p.tags.includes(t));
+  const pair=(a,b,lvl,t)=>{if(has(a).length&&has(b).length)warn(lvl,t)};
+  pair('microbe','SO4','stop',`BAM label: no sulphates in the tank (${has('SO4').map(i=>i.p.name).join(', ')}) — the microbes die. Separate pass.`);
+  pair('microbe','Cu','stop','Copper kills the BAM microbes. Separate pass.');
+  pair('Bess','Cu','stop','Boron Essentials can\'t go with sulphate trace elements (Copper Essentials). Separate pass.');
+  pair('Bess','acidic','stop','Boron Essentials label: not compatible with acidic inputs (Nutri-Sea is pH 2.2–4.2).');
+  pair('Cu','Ca','stop','Copper Essentials: not with soluble calcium products.');
+  pair('Cu','P','stop','Copper Essentials: not with phosphate inputs.');
+  pair('Cu','Kcit','caution','Potassium citrate labels: avoid where copper is present.');
+  pair('needsNonAcid','acidic','stop','Tri-Kelp label: incompatible with acidic inputs like Nutri-Sea.');
+  pair('acidic','alk','caution',`${has('acidic').map(i=>i.p.name).join(' and ')} ${has('acidic').length>1?'are':'is'} acidic and this mix has an alkaline product (${has('alk').map(i=>i.p.name).join(', ')}) — jar test before filling the drum.`);
+  pair('Mn','Ca','stop','Manganese Essentials label: not compatible with soluble calcium inputs (Sili-Cal B, Gyp-Life, Phos-Life, Rapid-Cal). Separate pass.');
+  pair('Mn','P','stop','Manganese Essentials label: not compatible with phosphate inputs. Separate pass.');
+  pair('Bess','SO4','stop','Boron Essentials can\'t go with sulphate trace elements (Manganese / Copper Essentials). Separate pass.');
+  has('restricted').forEach(i=>warn('caution',`${i.p.name} is an ACO restricted input: only for a documented or observed need, with a plan to avoid imbalance. Note the deficiency you saw in the log.`));
+  if(has('solo').length&&items.length>1)warn('caution','Rapid-Cal sheet says don\'t mix with other products. Run it on its own.');
+  if(has('B').length>1)warn('caution','Two boron sources in one mix. Check the total boron load.');
+  if(items.some(i=>i.p.id==='silicalb'))warn('info','Sili-Cal (B) carries boron. Alan wrote Mix 2 fortnightly, so alternate weeks (week A / week B).');
+  items.forEach(i=>{if(i.p.needsLabel)warn('stop',`${i.p.name}: no label rate on file. Enter it in Products before use.`)});
+  if(has('microbe').length){const psi=I.fertBar*14.5-I.filterLossPsi;if(psi>I.bamPsiMax)warn('caution',`BAM label says max ${I.bamPsiMax} psi. At ${I.fertBar} bar the injector sees ~${Math.round(psi)} psi. Some die-off is likely; drop the pump setting if the draw allows.`)}
+  if(new Set(runs.map(r=>r.items[0].a.type)).size>1)warn('caution','Field and tunnels share this drum, so they get the same mix. Make sure the recipe suits both.');
+  sel.forEach(x=>{const t=x.a.tags||[],nm=x.a.name;
+   items.forEach(i=>{const g=i.p.tags;
+    if(t.includes('noN')&&g.includes('N'))warn('caution',`${nm}: flagged to watch nitrogen. Check a current EC or sap nitrate reading and the crop stage before adding ${i.p.name}.`);
+    if(t.includes('noP')&&g.includes('P'))warn('caution',`${nm}: flagged to watch phosphorus. Only add ${i.p.name} with a recent test or a clear reason.`);
+    if(t.includes('noBoron')&&g.includes('B'))warn('caution',`${nm}: boron went on recently. Add up the last 12 months of boron before adding ${i.p.name}.`);
+    if(t.includes('halfBoron')&&g.includes('B'))warn('caution',`${nm}: under a roof boron doesn't leach and builds up. Check recent boron applications before adding ${i.p.name}.`);
+    if(g.includes('P')&&!t.includes('pShort')&&!t.includes('noP'))warn('info',`${nm}: the Jan 2026 soil test had P high outside I Block (P moves slowly). Worth a reason before adding ${i.p.name}.`);
+    const rate=+i.r*.1*x.dose/100;
+    if(i.p.fertMax&&rate>i.p.fertMax*1.001)warn('stop',`${nm}: ${i.p.name} lands at ${r1(rate)} ${i.p.unit==='g'?'kg':'L'}/ha, over the label max of ${i.p.fertMax}.`);
+   });
+   if(x.a.type==='overhead'&&/Design|Approx/.test(x.a.flowSrc))warn('info',`${nm}: flow is a design figure. Measure it (bucket or meter) and enter it in Setup.`);
+   if(x.a.type==='drip'){const on=x.act.per.filter(n=>n>0);if(Math.min(...on)!==Math.max(...on))warn('caution',`${nm}: beds have different numbers of lines on, so beds with fewer lines get less product.`)}});
+  items.forEach(i=>{const lo=i.p.fertMin;if(lo&&+i.r*.1<lo)warn('info',`${i.p.name}: ${r1(i.r*.1)} ${i.p.unit==='g'?'kg':'L'}/ha is below the label fertigation range (${lo}–${i.p.fertMax}). Fine for little-and-often.`)});
+  runs.forEach(r=>{const nm=`Run ${r.n} (${r.items.map(i=>i.a.name).join(' + ')})`;
+   if(r.v.lvl!=='ok')warn(r.v.lvl,`${nm}: ${r.flow.toFixed(1)} L/min. ${r.v.t}.`);
+   if(r.items.length>1&&r.dev>S.injector.unevenTol)warn('caution',`${nm}: product splits by flow, not area. ${r.items.map((i,k)=>`${i.a.name} gets ${Math.round(r.even[k])}%`).join(', ')} of its dose. Pick a partner with a closer mm/h.`);
+   if(r.drawSrc==='default')warn('info',`${nm}: using the default ${S.injector.defaultDraw} L/min draw. Do the 1 L jug test and enter it here.`)});
+  return{runs,items:prods,V,AT,total,rinse,W,sel}}
+};
+
+
+/* ---------- irrigation zones (irrigation_zones in the farm database) ---------- */
+const ZN=id=>ZONES.find(z=>z.id===id);
+const zLabel=z=>z?`${z.Name}${z.Controller==='Rain Bird'&&z.Station!=null?`, Rain Bird station ${z.Station}`:z.Controller?`, ${z.Controller}`:''}`:'hand valve';
+function zoneSel(a,p){const known=!a.zoneId||ZN(a.zoneId);return`<label class="f">Irrigation zone<select data-path="${p}zoneId"><option value=""${a.zoneId?'':' selected'}>— hand valve / none —</option>${ZONES.map(z=>`<option value="${esc(z.id)}"${a.zoneId===z.id?' selected':''}>${esc(zLabel(z))}</option>`).join('')}${known?'':`<option value="${esc(a.zoneId)}" selected>Zone not found (${esc(a.zoneId.slice(0,8))}…)</option>`}</select></label>`}
+function zoneTxt(r){const zs=[...new Set(r.items.map(x=>x.a.zoneId||''))];return` <span class="sm mute">(${zs.map(z=>esc(zLabel(ZN(z)))).join(' · ')})</span>`}
+function zoneWarn(pl){const W=[],seen=new Set();
+ pl.runs.forEach(r=>{const ids=r.items.map(x=>x.a.id);[...new Set(r.items.map(x=>x.a.zoneId).filter(Boolean))].forEach(z=>{if(seen.has(z))return;seen.add(z);const zn=ZN(z)?ZN(z).Name:'one solenoid';
+  S.areas.filter(a=>a.zoneId===z&&!ids.includes(a.id)).forEach(o=>{const other=pl.runs.find(q=>q.items.some(x=>x.a.id===o.id));
+   W.push(other?{lvl:'caution',t:`${o.name} shares a solenoid with ${r.items.filter(x=>x.a.zoneId===z).map(x=>x.a.name).join(' + ')} (${zn}) but is in run ${other.n}. Opening the zone waters both — put them in the same run, or use the hand valves to keep the other shut.`}
+    :{lvl:'info',t:`${zn} also feeds ${o.name}. Shut its hand valves while run ${r.n} goes, or it gets the mix too.`})})})});
+ return W}
+// For automatic zone control later: which zones each run opens and for roughly how long.
+function zoneSteps(pl){return pl.runs.map(r=>({run:r.n,zones:[...new Set(r.items.map(x=>x.a.zoneId).filter(Boolean))],manual:r.items.filter(x=>!x.a.zoneId).map(x=>x.a.name),
+ minutes:Math.ceil((r.prewet||0)+r.injMin+(r.flush||0))}))}
+
+/* ---------- views ---------- */
+const route=()=>(location.hash||'#run').slice(1);
+function shell(){const r=route(),tabs=[['run','Run'],['pairing','Pairing'],['setup','Setup'],['products','Products']];
+ $('#root').innerHTML=`<header><div class="top"><div><h1>Fertigation Mixer</h1><small>Roseberry Growers · ${S.injector.drumMax} L drum · ${esc(INJ().name)} · ${S.injector.fertBar} bar field / ${barFor('drip')} bar drip</small></div><div id="inst"></div></div><nav>${tabs.map(([k,t])=>`<a href="#${k}"${k===r?' aria-current="page"':''}>${t}</a>`).join('')}</nav></header><main id="view"></main><div class="savebar${dirty?'':' hide'}" id="sb"><span>Unsaved changes to settings</span><span class="row"><button id="discard">Discard</button><button class="acc" id="save">Save settings</button></span></div>`;
+ ({run:vRun,pairing:vPair,setup:vSetup,products:vProd}[r]||vRun)();installBtn()}
+
+function aloneTag(f,type,items){const v=E.verdict(f,type,items);if(v.tested)return['ok','Runs alone (tested)'];return v.k==='closed'||v.k==='part'?['ok','Runs alone']:v.k==='marginal'?['caution','Marginal alone']:v.k==='high'?['stop','Too much flow']:['stop','Needs a partner']}
+function areaCard(a){const s=E.norm(a,SEL.areas[a.id]||=E.defSel(a)),act=E.active(a,s);const [lv,lt]=aloneTag(act.flow,a.type,[{a}]);
+ const ctl=a.type==='drip'?s.lines.map((row,b)=>`<div class="bedrow"><b>Bed ${b+1}</b>${row.map((on,k)=>`<button class="chip" data-line="${esc(a.id)}|${b}|${k}" aria-pressed="${on}">L${k+1}</button>`).join('')}</div>`).join('')
+  :`<div class="chips">${a.laterals.map((l,i)=>`<button class="chip" data-lat="${esc(a.id)}|${i}" aria-pressed="${!!s.lat[i]}">${esc(l.name)} · ${l.heads} heads</button>`).join('')}</div>`;
+ return`<div class="area${s.on?' on':''}"><div class="hd"><label><input type="checkbox" data-pick="${esc(a.id)}"${s.on?' checked':''}> ${esc(a.name)}</label>${s.on?`<span class="sm"><b>${act.flow.toFixed(1)}</b> L/min · ${Math.round(act.area)} m² <span class="tag t-${lv}">${lt}</span></span>`:`<span class="sm mute">${act.flow.toFixed(0)} L/min</span>`}</div>${s.on?ctl+(a.type==='drip'?'<p class="sm mute" style="margin:6px 0 0">Tap a line to switch it off.</p>':''):''}</div>`}
+
+function meter(f,type){const I=S.injector,Q=Math.round(QAt(barFor(type))),ok=Q+(+I.margin),edge=Q+(+I.edge),max=Math.max(I.pairMax*1.15,f*1.05),p=x=>Math.min(100,x/max*100);
+ const z=[[0,edge,'var(--stop)'],[edge,ok,'var(--caut)'],[ok,I.pairMax,'var(--ok)'],[I.pairMax,max,'var(--stop)']];
+ return`<div class="meter" aria-hidden="true">${z.map(([a,b,c])=>`<span style="left:${p(a)}%;width:${p(b)-p(a)}%;background:${c}"></span>`).join('')}<i style="left:${p(f)}%"></i></div><div class="mscale"><span style="left:${p(Q)}%">${Q}</span><span style="left:${p(ok)}%">${ok}</span><span style="left:${p(I.pairMax)}%">${I.pairMax}</span></div>`}
+
+function partners(r){if(r.v.lvl==='ok')return'';const I=S.injector,type=r.items[0].a.type;
+ const c=S.areas.filter(a=>a.type===type&&!SEL.areas[a.id]?.on).map(a=>{const s=E.norm(a,SEL.areas[a.id]||=E.defSel(a));const g=[...r.items,{a,act:E.active(a,s)}];const G=E.group(g),v=E.verdict(G.flow,type);return{a,G,v,c:E.cost(g)}}).filter(x=>x.v.lvl==='ok'&&x.G.dev<=I.unevenTol&&r.items.length<I.maxPerRun).sort((p,q)=>p.c-q.c).slice(0,4);
+ if(!c.length)return`<p class="sm mute">No unticked ${type==='drip'?'tunnel':'plot'} brings this into range.${r.items.length>=I.maxPerRun?' Already at the max plots per run.':''}</p>`;
+ return`<div class="sm" style="margin:6px 0 4px">Pair it with:</div><div class="chips" style="margin-top:0">${c.map(x=>`<button class="chip" data-addpick="${esc(x.a.id)}">+ ${esc(x.a.name)} → ${Math.round(x.G.flow)} L/min</button>`).join('')}</div>`}
+function runCard(r,pl){const I=S.injector,type=r.items[0].a.type,bar=runBar(r.items),inPsi=inPsiAt(bar),[oLo,oHi]=outTarget(type),drip=type==='drip',ta=testedOf(r.items);
+ const big={part:'Will run',marginal:'Might run',low:"Won't run",high:"Won't run"}[r.v.k];
+ const parts=r.items.map((x,k)=>{const on=drip?`${x.act.per.reduce((t,n)=>t+n,0)} of ${x.a.beds*x.a.linesPerBed} lines`:`${x.act.on} of ${x.act.tot} heads`;return`<tr><td>${esc(x.a.name)}</td><td class="n">${x.act.flow.toFixed(1)}</td><td class="n">${Math.round(x.act.area)}</td><td class="n">${r1(x.act.flow/x.act.area*60)}</td><td>${on}</td>${r.items.length>1?`<td class="n">${Math.round(r.even[k])}%</td>`:''}</tr>`}).join('');
+ const J=INJ(),rows=[['Injector',esc(J.name)],['Pump',`${bar} bar`],['Mainline valve',ta?(ta.mainline==='shut'?'Fully shut (tested)':'Part-open, as tested'):r.v.k==='low'?'Won\'t help — the zone needs more flow (pair it)':'Part-open. Close it down until the out gauge reads the target'],['In gauge (approx.)',`${Math.round(inPsi)} psi`],['Out gauge target',ta&&ta.outPsi?`About ${ta.outPsi} psi (tested)`:`${oHi} psi, down to ${oLo} if the draw is slow. Keep it 15–18 psi below the in gauge — at 13 psi or less it doesn't draw`],['Pre-wet',r.prewet?`${Math.round(r.prewet)} min`:'—'],['Inject',`~${Math.round(r.injMin)} min${r.drawSrc==='default'?' (est.)':''}${pl.items.length?`, ${r.level>0?`switch at ${lvl(r.level)}`:'until the drum is empty'}`:''}`],['Flush',r.flush?`${Math.round(r.flush)} min`:'Your normal irrigation straight after'],['This run',`about ${Math.round(r.prewet+r.injMin+r.flush)} min`]];
+ return`<div class="run" style="border-color:${r.col}"><div class="row" style="justify-content:space-between"><h3><span class="sw" style="background:${r.col}"></span>Run ${r.n} · ${r.items.map(x=>esc(x.a.name)).join(' + ')}</h3><span class="verdict t-${r.v.lvl}">${big}</span></div>
+  <div class="row" style="justify-content:space-between;margin-top:6px"><span><b class="flow">${r.flow.toFixed(1)}</b> L/min zone flow</span><span class="sm">${esc(r.v.t)}</span></div>${ta?`<p class="sm" style="margin:6px 0">${esc(ta.testNote||'Setting proven on a real run.')}</p>`:meter(r.flow,type)}
+  <div class="scroll"><table class="sm"><thead><tr><th>Plot</th><th class="n">L/min</th><th class="n">m²</th><th class="n">mm/h</th><th>On</th>${r.items.length>1?'<th class="n">Dose</th>':''}</tr></thead><tbody>${parts}</tbody></table></div>
+  ${partners(r)}<dl class="params">${rows.map(([k,v])=>`<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl></div>`}
+
+function presetsOf(p){const L=(p.presets||[]).map(([n,h])=>({n:/^label/i.test(n)?n:'Label: '+n.toLowerCase(),short:n,r:h*10}));if(p.alan!=null)L.unshift({n:"Alan's NTS program",short:'Alan',r:p.alan});return L}
+function srcOf(p,r){const m=presetsOf(p).find(x=>Math.abs(x.r-r)<1e-6);return m?m.n:'Your own rate'}
+function rangeTag(p,r){const h=r*.1,u=p.unit==='g'?'kg':'L';if(p.needsLabel)return['stop','No label rate on file'];
+ if(p.fertMax&&h>p.fertMax+1e-9)return['stop',`Over label max (${p.fertMax} ${u}/ha)`];
+ if(p.fertMin&&h<p.fertMin-1e-9)return['caution',`Below label range (${p.fertMin}–${p.fertMax} ${u}/ha)`];
+ if(p.fertMax)return['ok',`Within label range (${p.fertMin??0}–${p.fertMax} ${u}/ha)`];return['info','No label rate on file']}
+function mixRows(pl){const AT=pl.AT||0;return`<div class="mixrows">${SEL.items.map((i,k)=>{const p=P(i.p);if(!p)return'';const r=+i.r||0,u=p.unit==='g'?'kg':'L',[lv,lt]=rangeTag(p,r);
+ const chips=presetsOf(p).map(x=>`<button class="chip" data-preset="${k}|${x.r}" aria-pressed="${Math.abs(x.r-r)<1e-6}">${esc(x.short)} · ${r1(x.r*.1)} ${u}/ha = ${r1(x.r)} ${p.unit}</button>`).join('');
+ return`<div class="mixrow"><div class="row" style="justify-content:space-between;align-items:flex-start"><div><b>${esc(p.name)}</b> <span class="sm mute">${esc(p.analysis)}</span></div><button data-del="${k}" aria-label="Remove ${esc(p.name)}">✕</button></div>
+  <div class="row" style="margin-top:6px"><input type="number" step="any" inputmode="decimal" style="width:100px;text-align:right" data-rate="${k}" value="${esc(i.r)}" aria-label="${esc(p.name)} rate per 100 m²"><span>${p.unit} per 100 m² = <b>${r1(r*.1)} ${u}/ha</b></span>${AT?`<span class="sm">· this run <b>${fmtAmt(r*AT/100,p.unit)}</b> for ${Math.round(AT)} m²</span>`:''}</div>
+  <div class="sm" style="margin-top:4px">From: <b>${esc(srcOf(p,r))}</b> · <span class="tag t-${lv==='info'?'caution':lv}">${esc(lt)}</span></div>
+  ${chips?`<div class="chips">${chips}</div>`:''}${p.rateNote?`<div class="sm mute" style="margin-top:4px">${esc(p.rateNote)}</div>`:''}${p.notes?`<div class="sm mute">${esc(p.notes)}</div>`:''}</div>`}).join('')||'<p class="mute">No products yet. Pick a recipe or add a product.</p>'}</div>
+  <p class="sm mute">Rates are per 100 m² of the area being dosed: whole plot for overhead, bed area for drip. Label rates are from your Kyogle spec guide. Alan's rates are from his Mar 2026 NTS program.</p>`}
+function rulerCm(L){const I=S.injector,M=Object.entries(I.marks||{}).map(([l,c])=>[+l,c===''||c==null?NaN:+c]).filter(([l,c])=>!isNaN(l)&&!isNaN(c)).sort((p,q)=>p[0]-q[0]);
+ if(M.length>=2){let i=M.findIndex(m=>m[0]>=L);if(i<=0)i=i===0?1:M.length-1;const[l0,c0]=M[i-1],[l1,c1]=M[i];return c0+(L-l0)*(c1-c0)/(l1-l0)}
+ if(+I.drumDiam>0)return (+I.rulerBase||0)+L*1000/(Math.PI*(I.drumDiam/2)**2);return null}
+const lvl=L=>{const c=rulerCm(L);return`${r1(L)} L${c!=null?` · ${Math.round(c)} cm`:''}`};
+const PROJECT='xgvmbuqefvpmzfbywqfw';
+const sq=v=>"'"+String(v??'').replace(/'/g,"''")+"'";
+const num=v=>{const n=Number(v);return isFinite(n)?String(Math.round(n*100)/100):'0'};
+const today=()=>{const d=new Date();return new Date(d.getTime()-d.getTimezoneOffset()*6e4).toISOString().slice(0,10)};
+function plannerBeds(a,s){if(a.type==='drip'){const on=[];(s.lines||[]).forEach((row,b)=>{if(row.some(Boolean))on.push(`${a.plannerBlock}-${b+1}`)});return on}
+ const t=(a.plannerBeds||'').trim();if(!t)return null;const out=[];
+ t.split(/[,\s]+/).filter(Boolean).forEach(tok=>{const m=tok.match(/^([A-Za-z]+(?:-[A-Za-z]+)*-?)(\d+)-(?:[A-Za-z]+(?:-[A-Za-z]+)*-?)?(\d+)$/);if(m&&+m[3]>=+m[2]&&+m[3]-+m[2]<200){for(let i=+m[2];i<=+m[3];i++)out.push(m[1]+i)}else out.push(tok)});return out}
+async function rpc(fn,p){const {data,error}=await SB.rpc(fn,{p});if(error)throw error;return data}
+function target(a,s){return{block:a.plannerBlock,beds:plannerBeds(a,s)}}
+function logJob(pl){const I=S.injector,rec=S.recipes.find(r=>r.id===SEL.recipe),plots=pl.runs.flatMap(r=>r.items.map(x=>({x,r})));
+ const items=pl.items.map((it,k)=>({spray:(it.p.sprayName||'').trim(),name:it.p.name,unit:it.p.unit,total:it.total,order:k}));
+ const loc=plots.map(({x,r})=>`${x.a.name}${r.items.length>1?` (with ${r.items.filter(i=>i!==x).map(i=>i.a.name).join(' + ')})`:''}: ${items.map(i=>`${fmtAmt(+pl.items[i.order].r*x.act.area/100*x.dose/100,i.unit)} ${i.name}`).join(', ')}${x.a.type==='overhead'&&x.act.on<x.act.tot?` · ${x.act.on} of ${x.act.tot} heads on`:''}`).join('; ');
+ const inj=pl.runs.reduce((t,r)=>t+r.injMin,0);
+ const notes=`Fertigation Mixer · ${rec?rec.name:'custom mix'} · ${items.map(i=>`${i.name} ${num(pl.items[i.order].r)} ${i.unit}/100 m²`).join(', ')} (overhead on whole-block area, drip on bed area) · ${pl.runs.map(r=>`run ${r.n} ${r.items.map(i=>i.a.name).join(' + ')} ~${Math.round(r.injMin)} min at ${runBar(r.items)} bar`).join(', ')} · ${INJ().name}.${items.filter(i=>!i.spray).map(i=>` ${i.name} ${fmtAmt(i.total,i.unit)} (not in spray products).`).join('')}${SEL.logNote?' '+SEL.logNote:''}`;
+ return{plots,items,loc,notes,inj,V:pl.V,missing:plots.filter(p=>!p.x.a.plannerBlock).map(p=>p.x.a.name),label:plots.map(p=>p.x.a.plannerBlock||p.x.a.name).filter((v,i,a)=>a.indexOf(v)===i).join(', ')}}
+function jobPayload(j,date,by,reason){return{date,by,reason,label:j.label,loc:j.loc,notes:j.notes,volume:j.V,minutes:Math.round(j.inj),
+ targets:j.plots.map(p=>target(p.x.a,p.x.s)),items:j.items.filter(i=>i.spray).map(i=>({p:i.spray,u:i.unit,t:Math.round(i.total*100)/100,o:i.order}))}}
+function logCard(pl){const j=logJob(pl),date=SEL.logDate||today(),by=SEL.logBy||'Taylor',reason=SEL.logReason??'Routine feed';
+ return`<div class="card" id="logcard"><h2>Log to the Planner</h2><p class="sm mute" style="margin-top:0">Adds one spray record (method: Fertigation) for this whole drum: the beds and crops in the ticked plots, ${j.V} L mixed, ~${Math.round(j.inj)} min of injecting, each product's total, and a per-plot breakdown. Do it after the run.</p>
+ <div class="row"><label class="f" style="max-width:170px">Date<input type="date" id="logdate" value="${esc(date)}"></label><label class="f" style="max-width:170px">Sprayed by<input type="text" id="logby" value="${esc(by)}"></label><label class="f" style="max-width:220px">Reason / target<input type="text" id="logreason" value="${esc(reason)}"></label></div>
+ <label class="f" style="margin-top:8px">Extra note (optional)<input type="text" id="lognote" value="${esc(SEL.logNote||'')}" placeholder="e.g. E+H drew slower than expected"></label>
+ <ul class="sm" style="padding-left:18px">${j.items.map(i=>`<li>${fmtAmt(i.total,i.unit)} ${esc(i.name)} → ${i.spray?`Planner product "${esc(i.spray)}"`:'<span class="tag t-caution">no Planner spray product — goes in the notes</span>'}</li>`).join('')}<li>Plots: ${j.plots.map(p=>`${esc(p.x.a.name)} → ${p.x.a.plannerBlock?esc(p.x.a.plannerBlock):'<span class="tag t-stop">no Planner block</span>'}`).join(', ')}</li></ul>
+ ${j.missing.length?`<div class="warn stop">Set a Planner block for ${j.missing.map(esc).join(', ')} in Setup first.</div>`:''}
+ <div class="row"><button class="pri" id="logbtn"${j.missing.length||!pl.items.length?' disabled':''}>Log spray record</button><span id="logmsg" class="sm"></span></div></div>`}
+let logPending=null;
+async function doLog(force){const pl=E.plan(),j=logJob(pl),date=SEL.logDate||today(),by=SEL.logBy||'Taylor',reason=SEL.logReason??'Routine feed',msg=$('#logmsg'),btn=$('#logbtn');
+ const say=(t,lvl)=>{msg.textContent=t;msg.className='sm'+(lvl?' tag t-'+lvl:'')};btn.disabled=true;
+ try{if(!force){say('Checking the Planner…');const names=j.items.filter(i=>i.spray).map(i=>i.spray);
+   const chk=await rpc('fertigation_log_check',{date,targets:j.plots.map(p=>target(p.x.a,p.x.s)),products:names})||[];
+   const dups=chk.filter(r=>r.k==='dup').map(r=>r.v),found=chk.filter(r=>r.k==='found').map(r=>r.v),gone=names.filter(n=>!found.includes(n));
+   const warn=[];if(dups.length)warn.push(`Already logged today: ${dups.join('; ')}.`);if(gone.length)warn.push(`Not in the Planner's spray products: ${gone.join(', ')} — they'll be left out of the products list.`);
+   if(warn.length){logPending=true;btn.disabled=false;btn.textContent='Log anyway';say(warn.join(' ')+' Press "Log anyway" to go ahead.','caution');return}}
+  say('Logging…');const r=await rpc('log_fertigation',jobPayload(j,date,by,reason));logPending=null;
+  if(r&&+r.apps>0){btn.textContent='Logged ✓';say(`Logged: 1 spray record, ${r.beds} beds, ${r.items} product${+r.items===1?'':'s'}.`,'ok')}
+  else{btn.disabled=false;btn.textContent='Log spray record';say('Nothing logged — no matching beds in the Planner for these plots. Check the Planner blocks in Setup.','stop')}}
+ catch(err){btn.disabled=false;btn.textContent='Log spray record';logPending=null;const m=String(err&&(err.message||err.code)||'error');
+  say(/fetch|network|load failed/i.test(m)?'No connection. Check the Planner before logging again — it may have saved.':`Couldn't log (${m}).`,'stop')}}
+
+function timeline(pl){const I=S.injector,T=[],nm=r=>r.items.map(i=>esc(i.a.name)).join(' + ');
+ T.push({t:`Mix the drum, pump to <b>${runBar(pl.runs[0].items)} bar</b>`,m:+I.mixMin||0});
+ pl.runs.forEach((r,i)=>{if(i===0&&r.prewet)T.push({t:`Pre-wet ${nm(r)}`,m:r.prewet,col:r.col});
+  if(i>0)T.push({t:`Changeover: open ${nm(r)}, set the mainline, stir`,m:+I.changeMin||0,col:r.col});
+  T.push({t:`<b>Inject ${nm(r)}</b> ${r.level>0?`— switch at <b>${lvl(r.level)}</b>`:'— runs the drum empty'}`,m:r.injMin,col:r.col,inj:1,run:r})});
+ T.push({t:`Rinse ${I.rinseL} L clean water through`,m:pl.rinse});
+ pl.runs.forEach(r=>{if(r.flush)T.push({t:`Flush ${nm(r)}`,m:r.flush,col:r.col})});
+ T.push({t:`Pump back to <b>${I.normalBar} bar</b>${pl.runs.some(r=>r.items[0].a.type==='overhead')?', mainline fully open':''}`,m:1});
+ let acc=0;T.forEach(x=>{acc+=x.m;if(x.run)x.run.endMin=acc});const after=pl.runs.filter(r=>!r.flush);
+ return{T,total:T.reduce((s,x)=>s+x.m,0),inj:T.filter(x=>x.inj).reduce((s,x)=>s+x.m,0),after:after.map(nm).join(', ')}}
+function clock(st,min){const[h,m]=(st||'06:00').split(':').map(Number);const d=new Date(2000,0,1,h||0,(m||0)+Math.round(min));return d.toTimeString().slice(0,5)}
+function timingsCard(pl){const tl=timeline(pl),st=SEL.start||'06:00';let c=0;
+ return`<div class="card"><h2 style="margin:0">Timings</h2>
+ <p style="margin:6px 0 10px"><b>${Math.round(tl.inj)} min</b> injecting · about <b>${Math.round(tl.total)} min</b> start to finish</p>
+ <details><summary class="sm">Full timeline</summary><table class="tl"><thead><tr><th>Step</th><th class="n">Min</th></tr></thead><tbody>${tl.T.map(x=>{const row=`<tr><td>${x.col?`<span class="sw" style="background:${x.col}"></span>`:''}${x.t}</td><td class="n">${x.m<1&&x.m>0?'<1':Math.round(x.m)}</td></tr>`;c+=x.m;return row}).join('')}
+ <tr><td><b>Total</b></td><td class="n"><b>${Math.round(tl.total)}</b></td></tr></tbody></table></details>
+ ${tl.after?`<p class="sm" style="margin-bottom:0">Then let the normal irrigation run on ${tl.after}. That isn't counted here because you'd water anyway.</p>`:''}
+ <p class="sm mute" style="margin-bottom:0">Inject times come from the drum stock ÷ draw${pl.runs.some(r=>r.drawSrc==='default')?' (some draws are estimates)':''}. Switch by the dipstick, not the clock. Mix and changeover times are set in Setup.</p></div>`}
+function vRun(){const pl=E.plan(),I=S.injector;if(!pl.empty)pl.W.push(...zoneWarn(pl));const v=$('#view');
+ if(!pl.empty)pl.runs.forEach(r=>r.items.forEach(x=>{x.s.run=r.n}));
+ const groups=[...new Set(S.areas.map(a=>a.group))];
+ const on=S.areas.filter(a=>SEL.areas[a.id]?.on),rcp=S.recipes.find(r=>r.id===SEL.recipe);
+ const planBanner=S.plan&&S.plan.at&&S.plan.at!==SEL.planSeen?`<div class="warn info row" style="justify-content:space-between"><span>Plan sent ${esc(new Date(S.plan.at).toLocaleString('en-AU',{weekday:'short',hour:'numeric',minute:'2-digit'}))}: <b>${esc(S.plan.label)}</b></span><span class="row"><button class="pri" id="loadplan">Load it</button><button id="skipplan">Dismiss</button></span></div>`:'';
+ const picker=`<div class="card"><div class="row" style="justify-content:space-between"><h2 style="margin:0">1 · Plots &amp; lines</h2><button id="sendplan"${on.length?'':' disabled'} title="Shares this plan with your other devices">Send to my phone</button></div><p class="sm mute">Tick the plots, then tap any lateral or drip line that's off.</p>${groups.map(g=>`<h3 style="margin-top:12px">${esc(g)}</h3><div class="agrid">${S.areas.filter(a=>a.group===g).map(areaCard).join('')}</div>`).join('')}</div>`;
+ let out;
+ if(pl.empty)out=`<div class="card"><h2>2 · Will it run?</h2><div class="big" style="font-size:40px">Pick plots</div><p class="mute">Tick plots on the left (above on a phone). Each one shows its flow straight away. Here you'll see whether the injector will draw on each run, which plots to pair, the pump and valve settings, and the run times.</p></div>`;
+ else{const stops=pl.W.filter(w=>w.lvl==='stop').length,ok=pl.runs.every(r=>r.v.lvl==='ok');
+  out=`<div class="card"><div class="row" style="justify-content:space-between"><h2 style="margin:0">2 · Will it run?</h2><label class="row sm"><input type="checkbox" id="auto"${SEL.auto!==false?' checked':''}> Pair plots automatically</label></div>
+   <label class="f" style="max-width:340px;margin-top:8px">Injector in the loop<select data-path="injector.active" data-rerun="1">${S.injectors.map(j=>`<option value="${esc(j.name)}"${j.name===S.injector.active?' selected':''}>${esc(j.name)} — passes ${j.through} L/min</option>`).join('')}</select></label>
+   <p style="margin:6px 0 12px">${ok?'<span class="tag t-ok">All runs will draw</span>':'<span class="tag t-caution">Check the amber/red runs</span>'} · ${pl.runs.length} run${pl.runs.length>1?'s':''} · about <b>${Math.round(timeline(pl).total)} min</b> start to finish</p>
+   ${pl.runs.map(r=>runCard(r,pl)).join('')}
+   ${SEL.auto===false?`<div class="row" style="margin-top:8px"><span class="sm mute">Run order:</span>${pl.sel.map(x=>`<label class="sm">${esc(x.a.name)} <select data-run="${esc(x.a.id)}" style="width:64px;min-height:36px">${Array.from({length:pl.sel.length},(_,i)=>`<option${x.s.run===i+1?' selected':''}>${i+1}</option>`).join('')}</select></label>`).join('')}</div>`:''}
+   <p class="sm mute" style="margin-bottom:0">The ${esc(INJ().name)} passes about ${INJ().through} L/min itself. A run only draws when the zone takes more than that, with the extra going through a part-open mainline. Green from ${INJ().through+ +I.margin} to ${I.pairMax} L/min. Amber: on the edge. Red: won't draw, or too much for the pump. Inject times use ${pl.runs.some(r=>r.drawSrc==='default')?`a ${INJ().draw} L/min draw estimate until you enter jug-test results below`:'your jug-test draws'}.</p></div>`;
+  const rec=S.recipes.find(r=>r.id===SEL.recipe),addable=S.products.filter(p=>!p.excluded&&!SEL.items.some(i=>i.p===p.id));
+  out+=timingsCard(pl);
+  out+=`<div class="card"><h2>3 · Mix</h2><label class="f">Recipe<select id="recipe">${S.recipes.map(r=>`<option value="${esc(r.id)}"${r.id===SEL.recipe?' selected':''}>${esc(r.name)}</option>`).join('')}<option value="custom"${SEL.recipe==='custom'?' selected':''}>Custom</option></select></label>${rec?`<p class="sm mute">${esc(rec.note||'')}</p>`:''}
+   ${mixRows(pl)}
+   <div class="row" style="margin-top:10px"><select id="addp" style="flex:1"><option value="">Add a product…</option>${addable.map(p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}</select><button id="saverec">Save as recipe</button></div>
+   <details style="margin-top:8px"><summary class="sm">Not for fertigation (${S.products.filter(p=>p.excluded).length})</summary>${S.products.filter(p=>p.excluded).map(p=>`<p class="sm"><b>${esc(p.name)}</b> — ${esc(p.excluded)}</p>`).join('')}</details></div>`;
+  if(pl.items.length)out+=`<div class="card"><div class="hero"><div><div class="sm mute">Fill the drum to</div><div class="big">${pl.V} L <small>for ${Math.round(pl.AT)} m²</small></div>
+   ${stops?`<p><span class="tag t-stop">${stops} must-fix below</span></p>`:''}
+   <label class="f" style="max-width:200px">Drum fill override (L)<input type="number" id="drumv" inputmode="numeric" placeholder="auto ${pl.V}" value="${esc(SEL.drumV)}"></label>
+   <h3 style="margin-top:14px">Into the drum, in this order</h3><ol class="steps"><li>About ${Math.round(pl.V*.6)} L clean water.</li>${pl.items.slice().sort((a,b)=>a.p.order-b.p.order).map(x=>`<li><b>${fmtAmt(x.total,x.p.unit)}</b> ${esc(x.p.name)}${x.p.order>=90?' — last':''}${x.p.tags.includes('susp')?' — slowly, stirring':''}${x.p.id==='trikelp'?' — pre-dissolved in 20 L, strained':''}</li>`).join('')}<li>Top up to <b>${lvl(pl.V)}</b>${pl.items.some(x=>x.p.order>=90)?' (before the BAM)':''}.</li></ol></div>
+   <div class="fig" id="drum" role="img" aria-label="Drum with switch levels"></div></div>
+   <h3 style="margin-top:12px">Jug-test draw per run</h3><div class="row">${pl.runs.map(r=>`<label class="sm">Run ${r.n} <input type="number" step="any" inputmode="decimal" style="width:80px" data-draw="${esc(r.items.map(i=>i.a.id).join('+'))}" placeholder="${I.defaultDraw}" value="${esc(SEL.draws[r.items.map(i=>i.a.id).join('+')]||'')}"> L/min</label>`).join('')}</div></div>
+  <div class="card"><h2>Checks</h2>${pl.W.length?pl.W.sort((a,b)=>'stopcautioninfo'.indexOf(a.lvl)-'stopcautioninfo'.indexOf(b.lvl)).map(w=>`<div class="warn ${w.lvl}">${esc(w.t)}</div>`).join(''):'<p>No conflicts found.</p>'}<p class="sm mute">Always jar-test a new combination at drum strength first.</p></div>
+  <div class="card"><h2>Run it</h2><ol class="steps" id="steps">${steps(pl).map(t=>`<li>${t}</li>`).join('')}</ol><div class="row" style="margin-top:10px"><button id="copy">Copy run sheet</button><span id="copied" class="sm mute"></span></div></div>${logCard(pl)}`;
+  else out+=`<div class="card"><p class="mute" style="margin:0">Pick a recipe to get the drum mix, switch levels and run sheet.</p></div>`}
+ const jb=pl.empty?'':`<div class="jump"><button class="pri" data-jump="1">${pl.runs.length} run${pl.runs.length>1?'s':''} · ${pl.runs.filter(r=>r.v.lvl==='ok').length} will run ${pl.runs.some(r=>r.v.lvl!=='ok')?`· ${pl.runs.filter(r=>r.v.lvl!=='ok').length} to check`:''} ↓</button></div>`;
+ v.innerHTML=`${note?`<div class="warn info">${esc(note)}</div>`:''}${planBanner}<div class="gridR"><div>${picker}</div><div id="results">${out}</div></div>${jb}`;
+ if(!pl.empty&&pl.items.length)drawDrum(pl)}
+
+function steps(pl){const I=S.injector,r0=pl.runs[0],T=[];const nm=r=>r.items.map(i=>esc(i.a.name)).join(' + ');
+ T.push(`Mix the drum fresh this morning (list above). Switch levels: ${pl.runs.filter(r=>r.level>0).map(r=>`<b>${lvl(r.level)}</b>`).join(', ')||'none — one run'}.`);
+ T.push(`Set the EsyBox to <b>${runBar(r0.items)} bar</b>. ${esc(INJ().name)} in the loop.`);
+ T.push(`Open ${nm(r0)}${zoneTxt(r0)}. Pre-wet <b>${Math.round(r0.prewet)} min</b> with the suction valve shut.`);
+ pl.runs.forEach((r,i)=>{const nx=pl.runs[i+1];
+  const [oLo,oHi]=outTarget(r.items[0].a.type);if(i>0&&runBar(r.items)!==runBar(pl.runs[i-1].items))T.push(`Set the EsyBox to <b>${runBar(r.items)} bar</b> for ${nm(r)}.`);
+  const tr=testedOf(r.items);if(tr&&tr.mainline==='shut')T.push(`Shut the mainline valve fully${tr.outPsi?`. The out gauge should sit about <b>${tr.outPsi} psi</b>`:''} (tested setting).`);else T.push(`Close the mainline valve down until the out gauge reads <b>${oLo}–${oHi} psi</b>${r.items.length>1?' with every plot in this run open':''}. If the draw is slow, close it a little more, but not below ${oLo} psi.`);
+  T.push(`${i===0?'Open':'Keep'} the suction valve${i===0?'':' open'}${r.throttle?` and close it down to about <b>${r1(r.throttle)} L/min</b>`:''}. Inject <b>${nm(r)}</b> for about <b>${Math.round(r.injMin)} min</b>${nx?` until the drum reads <b>${lvl(r.level)}</b>`:' until the drum is empty'}.`);
+  if(nx)T.push(`Open ${nm(nx)}${zoneTxt(nx)} <i>before</i> closing ${nm(r)} so the pump never dead-heads. Stir the drum${pl.items.some(x=>x.p.tags.includes('susp'))?' — the suspension settles':''}.`)});
+ T.push(`Suck <b>${I.rinseL} L</b> clean water through, then shut the suction valve.`);
+ pl.runs.forEach(r=>{if(r.flush)T.push(`Flush ${nm(r)} with plain water for <b>${Math.round(r.flush)} min</b>.`)});
+ T.push(`Set the EsyBox back to <b>${I.normalBar} bar</b>${pl.runs.some(r=>r.items[0].a.type==='overhead')?' and open the mainline valve fully':''}.`);
+ if(pl.runs.some(r=>!r.flush))T.push(`Let the normal irrigation program run on ${pl.runs.filter(r=>!r.flush).map(nm).join(', ')} straight after. It washes the leaves and moves the product into the soil, so no separate flush.`);
+ T.push(`Log the run (and the real inject times) in the Planner.`);
+ return T}
+
+function drawDrum(pl){const el=$('#drum');if(!el)return;const st=SEL.start||'06:00';timeline(pl);const draw=()=>{const W=el.clientWidth,H=el.clientHeight,max=S.injector.drumMax;
+ const dw=Math.min(80,W*.3),x=8,top=22,bot=H-20,h=bot-top,y=v=>bot-h*v/max,tx=x+dw+26;let cum=0,bands='',L=[];
+ pl.runs.forEach(r=>{const y1=y(pl.V-cum),y2=y(pl.V-cum-r.stock);cum+=r.stock;bands+=`<rect class="fill" x="${x}" y="${y1}" width="${dw}" height="${Math.max(0,y2-y1)}" fill="${r.col}" opacity=".85"/>`;
+  L.push({y:y2,a:`Run ${r.n} · ~${Math.round(r.injMin)} min`,b:r.level>0?`switch at ${lvl(r.level)}`:'until empty, then rinse',col:r.col})});
+ L.unshift({y:y(pl.V),a:'Fill to',b:lvl(pl.V),col:null});
+ const n=L.length,gap=Math.min(46,(bot-top-14)/Math.max(1,n-1));L.forEach((l,i)=>{l.y2=bot-10-(n-1-i)*gap});
+ const labels=L.map(l=>`<path d="M${x+dw} ${l.y}H${x+dw+8}L${tx-6} ${l.y2}" fill="none" stroke="currentColor" opacity=".6"/><text x="${tx}" y="${l.y2-3}" font-size="14" font-weight="700" fill="currentColor">${esc(l.a)}</text>${l.b?`<text x="${tx}" y="${l.y2+14}" font-size="12.5" fill="currentColor" opacity=".75">${esc(l.b)}</text>`:''}`).join('');
+ el.innerHTML=`<svg viewBox="0 0 ${W} ${H}" aria-hidden="true"><ellipse cx="${x+dw/2}" cy="${top}" rx="${dw/2}" ry="7" fill="none" stroke="currentColor" opacity=".5"/><rect x="${x}" y="${top}" width="${dw}" height="${h}" fill="none" stroke="currentColor" opacity=".5" rx="6"/>${bands}${labels}<text x="${x}" y="${H-4}" font-size="12" fill="currentColor" opacity=".6">${max} L drum</text></svg>`};
+ const ro=new ResizeObserver(draw);ro.observe(el)}
+
+function vPair(){const I=S.injector,v=$('#view');
+ const mk=type=>{const as=S.areas.filter(a=>a.type===type);const it=as.map(a=>({a,act:E.active(a,E.norm(a,E.defSel(a)))}));
+  const cell=(i,j)=>{const g=i===j?[it[i]]:[it[i],it[j]],G=E.group(g),vd=E.verdict(G.flow,type,g);const bad=g.length>1&&G.dev>I.unevenTol;const lvl=vd.lvl==='ok'&&bad?'caution':vd.lvl;
+   return`<td class="c t-${lvl}" title="${esc(g.map(x=>x.a.name).join(' + '))}: ${G.flow.toFixed(1)} L/min. ${esc(vd.t)}${g.length>1?`. Dose split ${g.map((x,k)=>Math.round(G.even[k])+'%').join(' / ')}`:''}">${Math.round(G.flow)}${g.length>1?`<div style="font-size:12px">±${Math.round(G.dev)}%</div>`:''}</td>`};
+  const best=E.suggest(it);
+  return`<div class="card"><h2>${type==='drip'?'Tunnels — drip':'Overhead blocks'}</h2><div class="scroll"><table class="mat"><thead><tr><th></th>${it.map(x=>`<th>${esc(x.a.id)}</th>`).join('')}</tr></thead><tbody>${it.map((x,i)=>`<tr><th>${esc(x.a.id)}<div class="sm mute">${r1(x.act.flow/x.act.area*60)} mm/h</div></th>${it.map((_,j)=>j<i?'<td></td>':cell(i,j)).join('')}</tr>`).join('')}</tbody></table></div>
+   <p class="sm mute">Number = combined L/min. ± = how far the dose split drifts from even. Green: good · yellow: workable / jug-test · red: no.</p>
+   <h3>Best grouping for all ${type==='drip'?'tunnels':'blocks'}</h3><ol class="steps">${best.map(g=>{const G=E.group(g),vd=E.verdict(G.flow,type);return`<li><b>${g.map(x=>esc(x.a.name)).join(' + ')}</b> — ${G.flow.toFixed(1)} L/min <span class="tag t-${vd.lvl}">${esc(vd.t)}</span>${g.length>1?` <span class="sm mute">dose split ${g.map((x,k)=>Math.round(G.even[k])+'%').join(' / ')}</span>`:''}</li>`}).join('')}</ol></div>`};
+ v.innerHTML=`<div class="card"><h2>Which blocks run best together</h2><p>The ${esc(INJ().name)} passes about <b>${Math.round(QAt(I.fertBar))} L/min</b> itself at ${I.fertBar} bar (field) and <b>${Math.round(QAt(barFor('drip')))} L/min</b> at ${barFor('drip')} bar (drip). It only draws when the zone takes more than that, so the extra can go through a part-open mainline while you pull the out gauge down. Good runs take at least ${+I.margin} L/min more than the injector passes, up to ${I.pairMax} L/min. Switch the injector in Setup to compare.</p><p>When two blocks run together the product splits by <b>flow</b>, not area. A block that waters faster (higher mm/h) takes more than its share. Good partners have similar mm/h.</p><p class="sm mute">Uses each block's default valve settings from Setup. Change the thresholds in Setup after the jug tests.</p></div>${mk('overhead')}${mk('drip')}`}
+
+function fld(label,path,val,type='number',extra=''){return`<label class="f">${label}<input ${type==='number'?'type="number" step="any" inputmode="decimal"':'type="text"'} data-path="${path}" value="${esc(val??'')}" ${extra}></label>`}
+function groupSel(a,p){const gs=[...new Set([...S.areas.map(x=>x.group),'Field — wobblers','Back Paddock','Tunnels — drip'])];return`<label class="f">Group<select data-path="${p}group">${gs.map(g=>`<option${g===a.group?' selected':''}>${esc(g)}</option>`).join('')}</select></label>`}
+function nozSel(a,i){const L=S.nozzles.filter(n=>n.type===a.type),known=L.some(n=>n.name===a.nozzle);const u=a.type==='drip'?'L/h per 100 m':'L/min per head';
+ return`<label class="f">${a.type==='drip'?'Tape':'Nozzle'}<select data-noz="${i}">${known?'':`<option selected>${esc(a.nozzle||'— pick —')}</option>`}${L.map(n=>`<option value="${esc(n.name)}"${n.name===a.nozzle?' selected':''}>${esc(n.name)} (${n.rate} ${u})</option>`).join('')}</select></label>`}
+function vSetup(){const I=S.injector,v=$('#view');
+ I.flushIrr=I.flushMode==='irrigate'?1:0;
+ const inj=[['Field pump (bar)','fertBar'],['Drip pump (bar)','dripBar'],['Drip out gauge low (psi)','dripOutLo'],['Drip out gauge high (psi)','dripOutHi'],['Normal pump (bar)','normalBar'],['Min flow past injector (L/min)','margin'],['Edge zone (L/min past injector)','edge'],['Pump max flow (L/min)','pairMax'],['Default draw (L/min)','defaultDraw'],['Min inject time (min)','minInject'],['Rinse water (L)','rinseL'],['Mix & set-up (min)','mixMin'],['Changeover between runs (min)','changeMin'],['Overhead flush: 1 = follow with normal irrigation, 0 = timed flush','flushIrr'],['Overhead flush depth (mm)','flushMm'],['Pre-wet overhead (min)','prewetOverhead'],['Pre-wet drip (min)','prewetDrip'],['Flush drip (min)','flushDrip'],['Max blocks per run','maxPerRun'],['Uneven dose warning (±%)','unevenTol'],['BAM max psi','bamPsiMax'],['Filter loss (psi)','filterLossPsi']];
+ const ar=S.areas.map((a,i)=>{const p=`areas.${i}.`;const act=E.active(a,E.norm(a,E.defSel(a)));
+  const common=`${fld('Name',p+'name',a.name,'text')}${groupSel(a,p)}${zoneSel(a,p)}${fld('Valve note',p+'zone',a.zone,'text')}<label class="f">Planner block<select data-path="${p}plannerBlock"><option value=""${a.plannerBlock?'':' selected'}>— none —</option>${PB_LIST.map(b=>`<option${a.plannerBlock===b?' selected':''}>${b}</option>`).join('')}</select></label>${a.type==='drip'?'':fld('Planner beds (blank = whole block)',p+'plannerBeds',a.plannerBeds,'text','placeholder="e.g. AB1-AB11"')}${fld('Beds',p+'beds',a.beds)}${fld('Bed length (m)',p+'bedLen',a.bedLen)}`;
+  const spec=a.type==='drip'?`${fld('Bed width (m)',p+'bedWidth',a.bedWidth)}${fld('Drip lines per bed',p+'linesPerBed',a.linesPerBed)}${nozSel(a,i)}${fld('Tape L/h per 100 m',p+'tapeLph100',a.tapeLph100)}`
+   :`${fld('Bed + path pitch (m)',p+'pitch',a.pitch)}${fld('Measured flow (L/min)',p+'flow',a.flow)}${fld('…measured at pump (bar)',p+'flowBar',a.flowBar??S.injector.normalBar)}${fld('Heads running when measured',p+'flowHeads',a.flowHeads)}${nozSel(a,i)}${fld('In psi (bypass shut)',p+'psiIn',a.psiIn)}${fld('Out psi',p+'psiOut',a.psiOut)}`;
+  const lats=a.type==='drip'?'':`<h3 style="margin:12px 0 4px">Laterals <span class="sm mute">(ticked = normally on)</span></h3>${a.laterals.map((l,k)=>`<div class="row" style="margin:4px 0"><input type="checkbox" data-path="areas.${i}.laterals.${k}.on" data-t="bool"${l.on?' checked':''} aria-label="${esc(l.name)} on"><input type="text" data-path="areas.${i}.laterals.${k}.name" value="${esc(l.name)}" style="width:140px"><input type="number" data-path="areas.${i}.laterals.${k}.heads" value="${l.heads}" style="width:70px" aria-label="heads"> heads <button data-dellat="${i}|${k}" aria-label="Remove lateral">✕</button></div>`).join('')}<button data-addlat="${i}">+ Lateral</button>`;
+  return`<details class="card"><summary><span style="font:700 20px 'Barlow Condensed'">${esc(a.name)}</span> <span class="sm mute">${a.type==='drip'?'drip':'overhead'} · ${Math.round(act.area)} m² · ${act.flow.toFixed(1)} L/min · ${r1(act.flow/act.area*60)} mm/h${a.draw?` · draw ${a.draw} L/min`:''}</span></summary>
+   <div class="fields" style="margin-top:10px">${common}${spec}${fld('Jug-test draw (L/min)',p+'draw',a.draw)}</div>
+   <h3 style="margin:12px 0 4px">Tested setting <span class="sm mute">(overrides the estimate when this plot runs on its own)</span></h3>
+   <div class="fields"><label class="row sm" style="align-self:end"><input type="checkbox" data-path="${p}tested" data-t="bool"${a.tested?' checked':''}> Tested and drawing</label>${fld('Run at pump (bar)',p+'runBar',a.runBar,'number','placeholder="default"')}<label class="f">Mainline when injecting<select data-path="${p}mainline"><option value=""${!a.mainline?' selected':''}>—</option><option value="shut"${a.mainline==='shut'?' selected':''}>Fully shut</option><option value="part"${a.mainline==='part'?' selected':''}>Part-open</option></select></label>${fld('Out gauge when drawing (psi)',p+'outPsi',a.outPsi)}</div>${fld('Test note',p+'testNote',a.testNote,'text')}${fld('Flow source',p+'flowSrc',a.flowSrc,'text')}${fld('Notes',p+'notes',a.notes,'text')}${lats}
+   <h3 style="margin:12px 0 4px">Rules</h3><div class="row">${Object.entries(TAGS).map(([k,t])=>`<label class="row sm"><input type="checkbox" data-tag="${i}|${k}"${(a.tags||[]).includes(k)?' checked':''}> ${t}</label>`).join('')}</div>
+   <div class="row" style="margin-top:12px"><button data-delarea="${i}">Delete ${esc(a.name)}</button></div></details>`}).join('');
+ v.innerHTML=`<div class="card"><h2>Injector &amp; pump</h2><label class="f" style="max-width:380px">Injector in the loop<select data-path="injector.active">${S.injectors.map(x=>`<option value="${esc(x.name)}"${x.name===I.active?' selected':''}>${esc(x.name)}</option>`).join('')}</select></label>
+  ${S.injectors.map((x,k)=>`<div class="fields" style="border-bottom:1px solid var(--line);padding:8px 0">${fld('Injector',`injectors.${k}.name`,x.name,'text')}${fld('Passes itself (L/min)',`injectors.${k}.through`,x.through)}${fld('Typical draw (L/min)',`injectors.${k}.draw`,x.draw)}${fld('Out gauge target low (psi)',`injectors.${k}.outLo`,x.outLo)}${fld('Out gauge target high (psi)',`injectors.${k}.outHi`,x.outHi)}${fld('Notes',`injectors.${k}.note`,x.note,'text')}</div>`).join('')}
+  <button data-addinj="1" style="margin:8px 0">+ Injector</button>
+  <div class="fields">${inj.map(([l,k])=>fld(l,'injector.'+k,I[k])).join('')}</div></div>
+  <div class="card"><h2>Drum &amp; ruler</h2><p class="sm mute">Levels show as ruler readings wherever litres appear. If you fill in the ruler reading at two or more of your marks, those are used (best: they allow for the taper and dished bottom). Otherwise the diameter is used.</p>
+  <div class="fields">${fld('Drum diameter (cm)','injector.drumDiam',I.drumDiam)}${fld('Ruler reads at the drum bottom (cm)','injector.rulerBase',I.rulerBase)}${fld('Drum size (L)','injector.drumMax',I.drumMax)}</div>
+  <h3 style="margin:12px 0 4px">Ruler reading at your marks <span class="sm mute">(cm)</span></h3><div class="fields">${[25,50,75,100,125,150,175,200].map(l=>fld(`${l} L mark`,`injector.marks.${l}`,I.marks?.[l])).join('')}</div>
+  <p class="sm" style="margin-bottom:0">${[50,100,150].map(l=>`${l} L → ${rulerCm(l)!=null?Math.round(rulerCm(l)*10)/10+' cm':'—'}`).join(' · ')}</p></div>
+  <details class="card"><summary><span style="font:700 20px 'Barlow Condensed'">Nozzles &amp; tape</span> <span class="sm mute">${S.nozzles.length} in the list</span></summary><p class="sm mute">Picking a nozzle on a plot sets its flow to this rate × its heads, marked as an estimate until you measure it.</p>${S.nozzles.map((n,k)=>`<div class="fields" style="border-bottom:1px solid var(--line);padding:8px 0">${fld('Name',`nozzles.${k}.name`,n.name,'text')}<label class="f">Type<select data-path="nozzles.${k}.type"><option value="overhead"${n.type==='overhead'?' selected':''}>Overhead</option><option value="drip"${n.type==='drip'?' selected':''}>Drip tape</option></select></label>${fld(n.type==='drip'?'L/h per 100 m':'L/min per head',`nozzles.${k}.rate`,n.rate)}${fld('Source',`nozzles.${k}.src`,n.src,'text')}<div style="align-self:end"><button data-delnoz="${k}">Remove</button></div></div>`).join('')}<button data-addnoz="1" style="margin-top:8px">+ Nozzle or tape</button></details>
+  <h2 style="margin:18px 0 8px">Blocks &amp; tunnels</h2><p class="sm mute">Overhead flow scales with the heads switched on. Overhead blocks dose on the whole block (beds × pitch × length); drip doses on bed area only.</p>${ar}
+  <div class="row"><button data-addarea="overhead">+ Overhead block</button><button data-addarea="drip">+ Drip tunnel</button></div>
+  <div class="card" style="margin-top:18px"><h2>Backup</h2><p class="sm">Settings save to the farm database, so every phone and computer sees the same. Each save keeps the version it replaced. Copy them out for an extra backup.</p><div class="row"><button id="exp">Copy settings</button><span id="expd" class="sm mute"></span></div><details style="margin-top:10px"><summary>Restore from a copy</summary><textarea id="imp" placeholder="Paste settings here"></textarea><button id="impb" style="margin-top:6px">Restore</button></details></div>`}
+
+function vProd(){const v=$('#view');
+ v.innerHTML=`<div class="card"><h2>Products</h2><p class="sm mute">Rates from the Kyogle Field Application Specification Guide. Label fertigation range is per hectare of ground. Check against the container when a batch changes.</p></div>${S.products.map((p,i)=>{const b=`products.${i}.`;return`<details class="card"><summary><span style="font:700 20px 'Barlow Condensed'">${esc(p.name)}</span> <span class="sm mute">${esc(p.brand)}${p.excluded?' · not for fertigation':p.fertMax?` · ${p.fertMin??0}–${p.fertMax} ${p.unit==='g'?'kg':'L'}/ha`:''}</span></summary>
+ <p class="sm">${esc(p.analysis)}</p>${p.excluded?`<div class="warn stop">${esc(p.excluded)}</div>`:''}<div class="fields">${fld('Name',b+'name',p.name,'text')}${fld('Planner spray product',b+'sprayName',p.sprayName,'text','placeholder="blank = not in the Planner"')}${fld('Label min /ha',b+'fertMin',p.fertMin)}${fld('Label max /ha',b+'fertMax',p.fertMax)}${fld("Alan's rate per 100 m²",b+'alan',p.alan)}${fld('Default per 100 m²',b+'def',p.def)}<label class="f">Unit<select data-path="${b}unit">${['mL','g'].map(u=>`<option${p.unit===u?' selected':''}>${u}</option>`).join('')}</select></label>${fld('Min water per L/kg',b+'minDil',p.minDil)}${fld('Mix order (low first)',b+'order',p.order)}</div>${fld('Rate note',b+'rateNote',p.rateNote,'text')}${fld('Field notes',b+'notes',p.notes,'text')}${fld('Mixing tags',b+'tags',(p.tags||[]).join(' '),'text','data-t="tags"')}
+ <p class="sm mute">${esc(p.notes)}</p>${p.needsLabel?`<label class="row sm"><input type="checkbox" data-path="${b}needsLabel" data-t="bool" checked> Blocked until a label rate is entered — untick once done</label>`:''}</details>`}).join('')}
+ <div class="card"><button id="addprod">+ New product</button></div>
+ <div class="card"><h2>Saved recipes</h2>${S.recipes.map((r,i)=>`<div class="row" style="justify-content:space-between;border-bottom:1px solid var(--line);padding:6px 0"><span><b>${esc(r.name)}</b><br><span class="sm mute">${r.items.map(x=>`${esc(P(x.p)?.name||x.p)} ${x.r}`).join(' · ')} per 100 m²</span></span><button data-delrec="${i}">Delete</button></div>`).join('')}</div>`}
+
+/* ---------- state changes ---------- */
+const setPath=(path,val)=>{const k=path.split('.');let o=S;for(let i=0;i<k.length-1;i++)o=o[k[i]];o[k[k.length-1]]=val};
+const SBHTML='<span>Unsaved changes to settings</span><span class="row"><button id="discard">Discard</button><button class="acc" id="save">Save settings</button></span>';const markDirty=()=>{dirty=true;const b=$('#sb');if(b){if(!b.querySelector('#save'))b.innerHTML=SBHTML;b.classList.remove('hide')}};
+document.addEventListener('change',e=>{const t=e.target,d=t.dataset;
+ if(d.path){let val=d.t==='bool'?t.checked:d.t==='tags'?t.value.split(/\s+/).filter(Boolean):t.type==='number'?(t.value===''?null:+t.value):t.value;setPath(d.path,val);if(d.path==='injector.flushIrr'){S.injector.flushMode=+val?'irrigate':'timed';delete S.injector.flushIrr}markDirty();if(d.rerun){vRun();return}if(route()==='setup'&&d.path==='injector.active'){vSetup();return}if(route()==='setup'&&/laterals|beds|linesPerBed|nozzles\.\d+\.type|marks|drumDiam|rulerBase/.test(d.path))vSetup();return}
+ if(d.noz!==undefined){const a=S.areas[+d.noz],n=S.nozzles.find(x=>x.name===t.value);if(!n)return;a.nozzle=n.name;
+  if(a.type==='drip'){a.tapeLph100=n.rate;a.flowSrc=`From tape rating: ${n.name}`}else{const h=+a.flowHeads||E.heads(a);a.flow=r1(n.rate*h);a.flowSrc=`Estimate: ${n.name} at ${n.rate} L/min × ${h} heads. Measure to confirm — the supply pipe can cap it (F on lavender measured 5.6/head, not more)`}
+  markDirty();vSetup();return}
+ if(d.tag){const[i,k]=d.tag.split('|');const a=S.areas[+i];a.tags=(a.tags||[]).filter(x=>x!==k);if(t.checked)a.tags.push(k);markDirty();return}
+ if(d.pick){const s=SEL.areas[d.pick];s.on=t.checked;if(s.on&&!s.run)s.run=Math.max(0,...Object.values(SEL.areas).map(x=>x.on?x.run||0:0))+1;keepSel();vRun();return}
+ if(d.rate){SEL.items[+d.rate].r=+t.value;SEL.recipe='custom';keepSel();vRun();return}
+ if(d.draw!==undefined){SEL.draws[d.draw]=t.value;keepSel();vRun();return}
+ if(d.run){SEL.auto=false;SEL.areas[d.run].run=+t.value;keepSel();vRun();return}
+ if(t.id==='recipe'){SEL.recipe=t.value;const r=S.recipes.find(r=>r.id===t.value);if(r)SEL.items=r.items.map(i=>({...i}));keepSel();vRun()}
+ if(t.id==='addp'&&t.value){const p=P(t.value);SEL.items.push({p:p.id,r:p.def});SEL.recipe='custom';keepSel();vRun()}
+ if(t.id==='auto'){SEL.auto=t.checked;keepSel();vRun();return}
+ if(t.id==='start'){SEL.start=t.value;keepSel();vRun();return}
+ if(t.id==='logdate'){SEL.logDate=t.value;keepSel();return}
+ if(t.id==='logby'){SEL.logBy=t.value;keepSel();return}
+ if(t.id==='logreason'){SEL.logReason=t.value;keepSel();return}
+ if(t.id==='lognote'){SEL.logNote=t.value;keepSel();return}
+ if(t.id==='drumv'){SEL.drumV=t.value;keepSel();vRun()}});
+document.addEventListener('click',async e=>{const t=e.target.closest('button');if(!t)return;const d=t.dataset;
+ if(d.preset){const[k,r]=d.preset.split('|');SEL.items[+k].r=+r;SEL.recipe='custom';keepSel();vRun()}
+ else if(t.id==='logbtn'){doLog(!!logPending)}
+ else if(t.id==='sendplan'){const on=S.areas.filter(a=>SEL.areas[a.id]?.on).map(a=>a.name),rc=S.recipes.find(r=>r.id===SEL.recipe);const at=new Date().toISOString();const sel=JSON.parse(JSON.stringify(SEL));delete sel.planSeen;
+  S.plan={at,label:`${on.join(', ')} · ${rc?rc.name:'custom mix'}`,sel};SEL.planSeen=at;keepSel();dirty=true;$('#sb')?.classList.remove('hide');save().then(()=>{const sb=$('#sb');if(sb&&!dirty)sb.innerHTML='<span>Plan sent — open the app on your phone and tap “Load it”.</span>'})}
+ else if(t.id==='loadplan'){const ps=JSON.parse(JSON.stringify(S.plan.sel));SEL={...ps,planSeen:S.plan.at};keepSel();vRun()}
+ else if(t.id==='skipplan'){SEL.planSeen=S.plan.at;keepSel();vRun()}
+ else if(d.addpick){const s=SEL.areas[d.addpick];s.on=true;SEL.auto=true;keepSel();vRun()}
+ else if(d.jump){$('#results')?.scrollIntoView({behavior:'smooth'})}
+ else if(d.lat){const[id,i]=d.lat.split('|');const s=SEL.areas[id];s.lat[+i]=!s.lat[+i];keepSel();vRun()}
+ else if(d.line){const[id,b,k]=d.line.split('|');const s=SEL.areas[id];s.lines[+b][+k]=!s.lines[+b][+k];keepSel();vRun()}
+ else if(d.del){SEL.items.splice(+d.del,1);SEL.recipe='custom';keepSel();vRun()}
+ else if(t.id==='suggest'){const pl=E.plan();E.suggest(pl.sel).forEach((g,i)=>g.forEach(x=>SEL.areas[x.a.id].run=i+1));keepSel();vRun()}
+ else if(t.id==='saverec'){const nm=prompt2();if(!nm)return;S.recipes.push({id:'r'+Date.now(),name:nm,items:SEL.items.map(i=>({...i})),note:''});SEL.recipe=S.recipes[S.recipes.length-1].id;markDirty();keepSel();vRun()}
+ else if(t.id==='copy'){const pl=E.plan();const txt=[`FERTIGATION ${new Date().toLocaleDateString('en-AU')} — ${pl.V} L drum`,...pl.items.slice().sort((a,b)=>a.p.order-b.p.order).map(x=>`  ${fmtAmt(x.total,x.p.unit)} ${x.p.name}`),'',...steps(pl).map((s,i)=>`${i+1}. ${s.replace(/<[^>]+>/g,'')}`),'',...pl.W.map(w=>`[${w.lvl}] ${w.t}`)].join('\n');
+  try{await navigator.clipboard.writeText(txt);$('#copied').textContent='Copied.'}catch(err){$('#copied').textContent='Copy blocked here — select the steps and copy by hand.'}}
+ else if(d.addinj){S.injectors.push({name:'New injector',through:30,draw:1.5,outLo:30,outHi:35,note:''});markDirty();vSetup()}
+ else if(d.addnoz){S.nozzles.push({name:'New nozzle',type:'overhead',rate:5,src:''});markDirty();vSetup()}
+ else if(d.delnoz){S.nozzles.splice(+d.delnoz,1);markDirty();vSetup()}
+ else if(d.addlat){const a=S.areas[+d.addlat];a.laterals.push({name:'Lateral '+(a.laterals.length+1),heads:a.laterals[0]?.heads||3,on:true});markDirty();vSetup()}
+ else if(d.dellat){const[i,k]=d.dellat.split('|');S.areas[+i].laterals.splice(+k,1);markDirty();vSetup()}
+ else if(d.delarea){const a=S.areas[+d.delarea];if(t.dataset.sure){S.areas.splice(+d.delarea,1);delete SEL.areas[a.id];markDirty();vSetup()}else{t.dataset.sure=1;t.textContent='Tap again to delete '+a.name}}
+ else if(d.addarea){const id='X'+Date.now().toString(36);S.areas.push(d.addarea==='drip'?{id,name:'New tunnel',zone:'',supply:'',group:'Tunnels — drip',type:'drip',beds:6,bedLen:20,bedWidth:.75,linesPerBed:4,tapeLph100:340,flowSrc:'',nozzle:'',draw:null,tags:['halfBoron'],notes:''}:{id,name:'New block',zone:'',supply:'',group:'Field — wobblers',type:'overhead',beds:20,bedLen:15,pitch:1.1,laterals:[1,2,3].map(n=>({name:'Lateral '+n,heads:3,on:true})),flow:41.9,flowHeads:9,flowSrc:'Design figure',nozzle:'',psiIn:null,psiOut:null,draw:null,tags:[],notes:''});markDirty();vSetup()}
+ else if(t.id==='addprod'){S.products.push({id:'p'+Date.now().toString(36),name:'New product',brand:'',analysis:'',unit:'mL',fertMin:null,fertMax:null,def:0,order:35,tags:[],minDil:0,rateNote:'',notes:'',excluded:'',needsLabel:true});markDirty();vProd()}
+ else if(d.delrec){S.recipes.splice(+d.delrec,1);markDirty();vProd()}
+ else if(t.id==='exp'){try{await navigator.clipboard.writeText(JSON.stringify(S,null,1));$('#expd').textContent='Copied.'}catch(err){$('#imp').value=JSON.stringify(S,null,1);$('#imp').closest('details').open=true;$('#expd').textContent='Copy blocked — the settings are in the box below.'}}
+ else if(t.id==='impb'){try{const n=JSON.parse($('#imp').value);if(!n.areas||!n.products)throw 0;S=n;markDirty();shell()}catch(err){$('#expd').textContent='That doesn\'t look like a settings copy.'}}
+ else if(t.id==='discard'){location.reload()}
+ else if(t.id==='loadtheirs'){try{localStorage.removeItem('fert-state')}catch(e){}location.reload()}else if(t.id==='saveforce')save(true);else if(t.id==='save')save()});
+function prompt2(){const nm=(SEL.items.map(i=>P(i.p)?.name.split(' ')[0]).join(' + ')||'Recipe');return nm+' ('+new Date().toLocaleDateString('en-AU')+')'}
+
+const who=()=>{try{return localStorage.getItem('irrigation_who')||''}catch(e){return''}};
+async function save(force){S.savedAt=new Date().toISOString();try{localStorage.setItem('fert-state',JSON.stringify(S))}catch(e){}
+ const sb=$('#sb');sb.classList.remove('hide');sb.innerHTML='<span>Saving…</span>';
+ try{const row={data:S,updated_by:who()||'Fertigation tab'},t=SB.from('fertigation_settings');
+  const {data,error}=await(DBAT&&!force?t.update(row).eq('id','main').eq('updated_at',DBAT):t.upsert({id:'main',...row})).select('updated_at');
+  if(error)throw error;
+  if(!data||!data.length){sb.innerHTML='<span>Someone saved settings on another device since you opened this.</span><span class="row"><button id="loadtheirs">Load theirs</button><button class="acc" id="saveforce">Keep mine</button></span>';return}
+  DBAT=data[0].updated_at;dirty=false;sb.innerHTML='<span>Saved ✓ — every device now has these settings.</span>';setTimeout(()=>{if(!dirty){sb.classList.add('hide');sb.innerHTML=SBHTML}},2500)}
+ catch(err){sb.innerHTML=`<span>Couldn't save (${esc(err?.message||err?.code||'error')}). Kept on this device — try again when you have signal.</span><span class="row"><button class="acc" id="save">Try again</button></span>`}}
+function installBtn(){}
+addEventListener('hashchange',shell);
+addEventListener('beforeunload',e=>{if(dirty){e.preventDefault()}});
+window.__E=E;window.__L={logJob,jobPayload};window.__Z={zoneSteps,zoneWarn};
+shell();
+}
+</script><script id="boot">
+(async()=>{const root=document.getElementById('root');const msg=h=>{root.innerHTML='<main style="padding:16px"><div class="card">'+h+'</div></main>'};
+ // Inside the irrigation app, use its Supabase client (same sign-in, one token refresher). On its own, make one with the same login.
+ let sb=null;try{if(window.parent!==window&&window.parent.RB_SB)sb=window.parent.RB_SB}catch(e){}
+ if(!sb)sb=supabase.createClient('https://xgvmbuqefvpmzfbywqfw.supabase.co','sb_publishable_0Sjh0qMDrEYTnLGigxDkdQ_EizyMp1E',{auth:{storageKey:'roseberry_irrigation_auth'}});
+ msg('<p>Loading fertigation settings…</p>');
+ let session=null;try{session=(await sb.auth.getSession()).data.session}catch(e){}
+ const cached=()=>{try{return{S:JSON.parse(localStorage.getItem('fert-state')||'null'),zones:JSON.parse(localStorage.getItem('fert-zones')||'[]')}}catch(e){return{}}};
+ let S=null,at=null,zones=[],offline=false;
+ if(!session&&navigator.onLine!==false){msg('<h2>Sign in first</h2><p>Open the <a href="./index.html" target="_top">irrigation app</a>, sign in with the farm password, then open the Fertigation tab.</p>');return}
+ try{const [st,zn]=await Promise.all([sb.from('fertigation_settings').select('data,updated_at').eq('id','main').maybeSingle(),sb.from('irrigation_zones').select('*').order('Order')]);
+  if(st.error)throw st.error;
+  if(!st.data){msg('<h2>No fertigation settings yet</h2><p>The settings haven\'t been moved into the farm database. Run <code>supabase/fertigation_seed.sql</code> once.</p>');return}
+  S=st.data.data;at=st.data.updated_at;zones=(zn.data||[]).map(z=>({id:z.id,Name:z.Name,Controller:z.Controller,Station:z.Station,'Device ID':z['Device ID']}));
+  try{localStorage.setItem('fert-zones',JSON.stringify(zones))}catch(e){}}
+ catch(e){const c=cached();if(!c.S){msg('<h2>Couldn\'t load the settings</h2><p>'+String(e&&e.message||e).replace(/</g,'&lt;')+'</p><p><button onclick="location.reload()">Try again</button></p>');return}
+  S=c.S;zones=c.zones||[];offline=true}
+ window.__FERT={S,at,zones,sb,offline};
+ const s=document.createElement('script');s.textContent=document.getElementById('main').textContent;document.body.appendChild(s)})();
+</script></body></html>
