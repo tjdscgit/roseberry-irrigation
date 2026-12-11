@@ -1,0 +1,214 @@
+# Roseberry Irrigation — notes for Claude Code
+
+This repo is Taylor's irrigation controller app for Roseberry Growers, a certified-organic (ACO) market garden at Roseberry Creek near Kyogle, NSW. It's a single-file web app (installable on a phone), hosted from `main`, backed by the farm's Supabase project `xgvmbuqefvpmzfbywqfw`. The same database also backs the Roseberry Planner.
+
+**Who you're working with.** Taylor builds apps by describing what he wants. He doesn't read or debug code, so:
+- explain changes in plain words, in terms of what he'll see on screen;
+- test changes yourself before handing them over;
+- never leave him a half-working state to sort out.
+
+## Files
+
+| File | What it is |
+|---|---|
+| `index.html` | The irrigation controller. Tabs: Today, Programs, Zones, Health, and **Fertigation**. Signs in with the farm password via supabase-js; storage key `roseberry_irrigation_auth`. |
+| `fertigation.html` | The Fertigation tab: the mixer, shown in an `<iframe id="fertFrame">` inside `index.html`. |
+| `supabase/fertigation_migration.sql` | The tables and functions the tab uses. **Already applied** to the live database on 9 Dec 2026. |
+| `supabase/fertigation_seed.sql` | The settings as first moved in. **Already applied.** Only inserts when no row exists, so it can't overwrite later saves. |
+| `tests/` | Browser tests with a stand-in for Supabase, plus golden numbers. See *Testing*. |
+
+## Fertigation tab — how it fits together
+
+- **Origin.** It started as a Claude artifact called "Fertigation Mixer" and was moved into this repo on 9 Dec 2026. That old artifact is no longer the source; edit `fertigation.html` here. Changes made in the artifact don't reach this app.
+- **Sign-in.** `index.html` sets `window.RB_SB = sb`. The frame uses that client, so there's one sign-in and one token refresher; don't create a second client inside the frame. Opened on its own (outside the frame), `fertigation.html` creates its own client with the same storage key.
+- **Loading.**
+  - `index.html` sets the frame's `src` the first time the tab is opened; it isn't loaded before then.
+  - The boot script (`<script id="boot">`, at the end of the file) loads the settings row and `irrigation_zones`, puts them on `window.__FERT`, then runs the main code from `<script type="text/plain" id="main">`.
+  - With no signal it falls back to the last copy on the device: localStorage keys `fert-state` and `fert-zones`.
+  - The run selection is kept per device under `fert-sel`.
+- **Settings live in the database, not in code.** `public.fertigation_settings`, one row with `id = 'main'`, holds everything Taylor can change in Setup: plots, flows, nozzles, injectors, products, recipes, drum and pressure settings. A shared "plan sent to phone" lives inside that same data under `plan`.
+  - Saving is an update guarded by `updated_at`. If another device saved first, Taylor is asked *Load theirs* / *Keep mine*.
+  - A trigger copies every replaced version into `fertigation_settings_history`. To restore one, copy its `data` back into `main`.
+  - **Don't hard-code farm data in the code.** Change it in the settings row, or let Taylor change it in Setup. `migrate()` in the main script adds defaults for any new fields.
+- **Access.** Row-level security is on. The farm login (`authenticated`) can read and write the settings and read the history; `anon` gets nothing.
+- **Logging to the Planner** goes through two database functions; the browser never sends raw SQL.
+  - `fertigation_log_check(p jsonb)` returns rows `(k, v)`. `k='dup'` is a fertigation already logged on those beds that day; `k='found'` is a product name that exists in `spray_products`.
+  - `log_fertigation(p jsonb)` inserts **one `spray_applications` row per drum**, with `"Application method" = 'Fertigation'`, plus one `spray_application_items` row per product.
+  - **Fertigation is logged as a spray record, never as a fertiliser record** (Taylor's rule).
+  - It fills in Beds and the active Plantings (In ground or Harvesting, not Failed or Skipped) and their Crops. WHP is the largest of the products'; where a product name appears twice, the active row is used.
+  - Payload shape: `{date, by, reason, label, loc, notes, volume, minutes, targets:[{block, beds:[...]|null}], items:[{p, u, t, o}]}`. `beds: null` means the whole block. Drip plots send `GH-1-1`…`GH-1-6` style names for beds with any line on.
+  - Products map to Planner names through each product's `sprayName`, for example Supa K30 → `Supa-K`, Manganese Essentials → `Manganese Liquid`, Tri-Kelp → `Kelp`. Molasses and Copper Essentials have no Planner product yet, so they're left off the record.
+
+## Ground rules
+
+1. **Don't change the calculations without checking.** The drum fill, pairing, will-it-run verdict, pressures and run times come from measurements Taylor made in the shed.
+   - After any edit, run `python tests/test_fertigation.py`. The golden numbers in `tests/fertigation_golden.json` must still match.
+   - If a change is meant to alter the numbers, show Taylor the before and after, and update the golden file only once he agrees.
+2. **Organic compliance.** Every product must be allowed under ACO. Products tagged `restricted` (Manganese Essentials) always carry the ACO caution: only for a documented or observed need.
+3. **Keep it simple on screen.** Taylor has asked for:
+   - run timings as **minutes only, never clock times**;
+   - drum switch levels shown as **litres, ruler cm and estimated run minutes** together;
+   - plain language, nothing cluttered ("that's too confusing" was the feedback that shaped the Run tab).
+4. **Database changes.** New tables and functions go in a new `supabase/*.sql` file in the repo as well as being applied. Keep RLS on (`authenticated` only). Remember the Planner shares these tables.
+5. **Never write to the Planner tables from code paths other than the logging functions** without asking Taylor.
+
+## The shed injector setup (what the maths models)
+
+- **The loop.** One 200 L drum feeds a venturi injector in a loop in the shed. A part-open **mainline valve** runs alongside the injector, with **in and out pressure gauges** either side of the venturi. The pump is an **EsyBox**, set in bar. All field plots, the Back Paddock and the tunnels GH1–GH5 run off this same injector and drum.
+- **Injector in use: HR VENTURI-5 (20 mm)**, the old "Fertigator", in the loop since 1 Dec 2026.
+  - It passes about **32 L/min at 4.8 bar** (about 28 at 3.6 bar), scaled by √(inlet psi). Inlet psi is pump bar × 14.5 minus about 4 psi filter loss.
+  - **It only draws at 4.8 bar.** At 3.6 bar Taylor saw 52 in / 41 out with no suction.
+  - At 4.8 bar the inlet is about 63 psi. Set the out gauge to **45 psi (40 at the lowest)**, keeping a 15–20 psi drop.
+  - **A drop of 13 psi or less doesn't draw; about 18 psi draws 1.0–1.3 L/min.**
+  - The in gauge maxes at 50 psi (a 0–100 psi gauge would read it properly). The sight-glass float is missing, so draw is read off a dipstick.
+- **Mazzei 878-03 (1")** was retired on 1 Dec. It passes about 43 L/min at about 48 psi in, so no single field plot gave it enough flow.
+- **How a venturi draws.** It only sucks when the zone needs **more** flow than the injector passes. The extra goes through the part-open mainline, and closing the mainline down raises the pressure drop across the injector.
+- **The verdict** (`E.verdict`). Q is what the injector passes at that pressure; the extra flow is zone flow minus Q.
+
+  | Zone flow | Verdict |
+  |---|---|
+  | ≥ Q + `margin` (12) | Will draw |
+  | ≥ Q + `edge` (3) | Marginal, expect a slow draw |
+  | Lower | Won't draw |
+  | Above `pairMax` (90 L/min) | Too much for the pump |
+
+  A plot marked `tested` uses its tested setting instead.
+- **Pressures.**
+  - Field: fertigate at 4.8 bar (`fertBar`), out gauge 40–45 psi.
+  - Drip tunnels: `dripBar` 3.6 bar, out gauge 31–34 psi.
+  - Normal irrigation: 3.6 bar (`normalBar`).
+  - BAM's label says max 60 psi, which gives a caution at 4.8 bar.
+- **GH1 tested on 3 Dec:** pump 4.8 bar, **mainline fully shut**, 33.5 L/min, in 60+ / out 45 psi, 1 L in 50 s (1.2 L/min draw). Tape flow stays near normal because the injector takes up the extra pressure.
+- **Earlier tunnel reading (Dec):** GH2 + GH4 + GH5 at 3.6 bar, mainline part-open, pump 52 L/min, in 49 / out 36 psi.
+- **Low-pressure warning.** Closing the mainline further gave 30 L/min with 16 psi out. That under-pressures the tape; the out gauge should sit near 32 psi.
+- **Measured draws (L/min):** D 1.0, F 1.33, H 1.2, E 0.36, GH1 1.2. The default when unmeasured is 1.2.
+- **E + H paired didn't draw** at pump 57.3 L/min, in about 60 / out 43 psi. Likely causes:
+  - the drop was too small at that inlet pressure, or there's a suction-side blockage;
+  - to check: the out gauge should read 38–40, check the loop valves, a thumb test on the suction line, and Sili-Cal residue.
+  - **Still unresolved.**
+
+## How the calculator works
+
+- **Flow per plot.**
+  - Overhead plots use the measured `flow` at `flowBar`, scaled to the fertigation pressure by √(fertBar / flowBar) and by heads on ÷ heads measured. Each lateral has its own hand valve.
+  - Drip plots: lines on × bed length × tape L/h per 100 m ÷ 6000. GH1 is measured at 309 L/h per 100 m; the others use the 340 tape rating.
+- **Dose area.**
+  - Overhead dose on the **whole plot area**: beds × bed length × 1.1 m pitch, scaled by heads on.
+  - Drip dose on **bed area only** (0.75 m beds, no paths), counting only beds with a line on.
+  - Rates are per 100 m², so the drum total = rate × total area ÷ 100.
+- **Pairing** (`E.suggest`). An exact search over every grouping:
+  - at most `maxPerRun` (3) plots per run, field and drip never mixed;
+  - cost = verdict cost + 2.5 for each extra plot + an evenness penalty.
+- **Paired runs split product by flow, not area.** Each plot's dose = its share of the flow ÷ its share of the area. A plot more than `unevenTol` (±15%) off gets a dose-evenness warning.
+- **Drum fill.** Sized so the shortest run still injects for at least `minInject` (10) minutes, rounded to 5 L, capped at 200 L. It also respects each product's minimum dilution (`minDil`). Taylor can type his own fill instead.
+- **Run sequence.** Each run gets its share of the drum. It injects for stock ÷ draw minutes and switches at a drum level.
+  - The drum is 57 cm across, with a stick-on ruler reading 1 cm at the base and 88 cm at the top. cm = 1 + litres × 1000 ÷ (π × 28.5²). Calibration marks (`marks`) override this.
+  - Times added to the run: mix 10 min, pre-wet (overhead 8 / drip 10 min) before the first run only, changeover 2 min, rinse 5 L.
+  - After the run, field plots go back to normal irrigation (`flushMode: irrigate`) and drip gets a 15 min flush.
+- **Rate sources.** Each product shows its label range (`fertMin`–`fertMax` L or kg/ha) and Alan's figure (`alan`, from the agronomist's program), with preset buttons, so Taylor can see where a rate came from. A rate above the label maximum for any plot is a stop.
+
+## Mixing rules (`/* rules */` in `E.plan`)
+
+**Stops:**
+
+| Combination | Why |
+|---|---|
+| BAM + any sulphate (SO4) or copper | Kills the microbes |
+| Boron Essentials + acidic inputs, Cu or SO4 trace elements | Label: not compatible |
+| Copper + soluble Ca or P | Label: not compatible |
+| Manganese Essentials + soluble Ca or P | Label: not compatible |
+| Tri-Kelp + acidic inputs | Label: incompatible |
+| Any product needing a label rate it doesn't have | No rate on file |
+| Drum fill below the dilution minimum | Too concentrated |
+
+**Cautions:**
+- acidic + alkaline in one mix: jar test first;
+- potassium citrate (Supa K30, K-Rich) with copper;
+- Rapid-Cal must run alone;
+- two boron sources in one mix;
+- ACO restricted input;
+- field and tunnels sharing one drum get the same mix;
+- BAM above 60 psi.
+
+**Plot tags give cautions only**, because the soil tests are over a year old and Taylor asked for the old hard bans to go:
+- `noN`: check EC or sap nitrate first;
+- `noP`: only with a recent test or a clear reason;
+- `noBoron`, `halfBoron`: under a roof boron builds up;
+- `pShort`: the I Block P note.
+
+Sili-Cal (B) carries boron, so Alan's Mix 2 alternates week A (with Sili-Cal B) and week B (without).
+
+**Current programs, for context:**
+- **Field:** Alan's Mix 2 with Nutri-Sea: Nutri-Sea 100 + Sili-Cal B 70 + molasses 50 + BAM 50 mL per 100 m², alternating weeks.
+- **Tunnels:** a two-week rotation. Week A: Monday Nutri-Sea + Sili-Cal B, Wednesday Supa K. Week B: Monday Nutri-Sea + Gyp-Life.
+- **Tunnel K:** Supa K30 at 30 L/ha per fortnight, on bed area. Either 150 mL per 100 m² weekly or 300 fortnightly, never both.
+- **Manganese:** Manganese Essentials added after Mn deficiency was seen. Label 3–7 L/ha.
+
+## Plots, Planner blocks and irrigation zones
+
+Each plot in the settings has a `zoneId` pointing at `irrigation_zones.id`. Setup has a zone picker, and the run sheet shows the zone and its Rain Bird station.
+
+| Plot | Planner block | Zone | Controller |
+|---|---|---|---|
+| D (14 beds × 15 m, lavender, 54.4 L/min at 4.8 bar) | D | Z4 | Rain Bird station 6 |
+| E (21 beds, one lateral off) | E | Z5 | Rain Bird station 7 |
+| F (20 beds, lavender since Dec, 60 L/min at 4.8 bar) | F | Z6 | Rain Bird station 8 |
+| G (20 beds, design flow only) | G | Z7 | Rain Bird station 9 |
+| H (20 beds) | H | Z8 | Rain Bird station 10 |
+| AB South / AB North (12 + 12 × 30 m) | AB | Z1 / Z2 | Rain Bird station 4 / 3 |
+| C (16 × 30 m) | C | Z3 | Rain Bird station 5 |
+| I North | I | Z10 | Rain Bird station 11 |
+| I South | I | none | Its old solenoid (Z9) now feeds the GH1/GH2 drip. Check whether this zone still exists. |
+| Back Paddock (own pump, 4.2 bar, ~80 L/min) | not set | none | Ball valve, opened by hand |
+| GH1, GH2 (28 m, 6 beds × 4 lines) | GH-1, GH-2 | **Z9, shared solenoid** | Rain Bird station 14 |
+| GH3 (20 m) | GH-3 | Z11 | Rain Bird station 12 (moving to LinkTap) |
+| GH4, GH5 (20 m) | GH-4, GH-5 | **Z12, shared solenoid** | Rain Bird station 13 (moving to LinkTap) |
+
+- **Shared solenoids.** Opening Z9 waters both GH1 and GH2, and Z12 waters both GH4 and GH5. `zoneWarn()` flags a shared tunnel that's in a different run, or not ticked (shut its hand valves).
+- **Design figures.** Plots marked "Design figure" haven't been measured, and the app asks Taylor to measure them.
+
+## Automatic zone control (planned next step)
+
+Taylor wants fertigation runs to open and close the zones themselves. What's ready:
+- every plot has its `zoneId`;
+- `zoneSteps(plan)` (exposed as `window.__Z.zoneSteps`) returns, for each run, the zones it opens, the plots needing a hand valve, and rough minutes (pre-wet + inject + flush).
+
+Before building it:
+- **Taylor has said he can't run multiple Rain Bird stations at once.** Paired runs (for example E + H, or GH1 + GH2 + GH4 + GH5) open two or more stations together. Find out how the controller and bridge handle that before relying on it. It may need the stations run sequentially, which changes the pairing maths.
+- **Read how `index.html` builds `irrigation_commands`** (the `Steps` jsonb, `Program`, `Mode`) and send fertigation runs the same way the app already sends programs. Respect each zone's `Max minutes`.
+- **Drum changeovers still need a person** (switching levels, the mainline valve, stirring), so automation should prompt and wait rather than run the whole sequence blind.
+- **Show Taylor exactly what will open, and for how long, before anything starts.**
+
+## Open items (waiting on Taylor)
+
+- Bed counts differ from the Planner:
+  - C is 24 beds in the Planner and 16 in the mixer;
+  - AB is 22 in the Planner and 12 + 12 in the mixer;
+  - I is 12 in the Planner and 26 in the mixer.
+- GH2–GH5 flows are tape-rating estimates. Measure them, and confirm the drip lines per bed in each.
+- The Back Paddock's Planner block and true layout: 12 × 45 m, or the 5 × 60 m in the potato notes? It may need splitting into B and C if they have separate valves.
+- Whether I South still exists as an overhead zone.
+- Whether to add Molasses (and Copper Essentials) to the Planner's `spray_products`, so they appear on logged records.
+- The E + H paired run not drawing (see above).
+
+## Testing
+
+```
+pip install playwright && python -m playwright install chromium
+python tests/test_fertigation.py
+```
+
+The test serves the repo locally and replaces supabase-js with `tests/mock_supabase.js`. It checks:
+- the tab loads;
+- the phone plan and zone labels show;
+- the golden numbers match;
+- logging sends the right payload;
+- save, conflict and keep-mine work;
+- the tab works inside `index.html` with one shared client;
+- signed out shows the sign-in message.
+
+It uses the settings in `supabase/fertigation_seed.sql` as its fixture, so it doesn't depend on the live database. To check the database functions without leaving records, run them inside a transaction that ends in an exception, so everything is rolled back.
+
+## Deploying
+
+Merge to `main` and the app updates; reopen it on the phone to pick up the change. Work on a branch and open a pull request for anything non-trivial, so Taylor can look before it goes live.

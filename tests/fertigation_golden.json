@@ -1,0 +1,69 @@
+{
+ "_note": "Expected results with the settings in supabase/fertigation_seed.sql. Only change these after Taylor confirms the new numbers against the field.",
+ "tunnel_plan": {
+  "V": 80,
+  "runs": [
+   {
+    "n": 1,
+    "a": [
+     "GH1",
+     "GH2",
+     "GH4",
+     "GH5"
+    ],
+    "inj": 66.7,
+    "lvl": "ok"
+   }
+  ],
+  "items": [
+   [
+    "nutrisea",
+    432
+   ],
+   [
+    "manganeseE",
+    302.4
+   ]
+  ]
+ },
+ "field_DEH_mix2a": {
+  "V": 35,
+  "runs": [
+   {
+    "n": 1,
+    "a": [
+     "D"
+    ],
+    "inj": 10.2,
+    "lvl": "ok"
+   },
+   {
+    "n": 2,
+    "a": [
+     "E",
+     "H"
+    ],
+    "inj": 20.7,
+    "lvl": "ok"
+   }
+  ],
+  "items": [
+   [
+    "nutrisea",
+    792
+   ],
+   [
+    "silicalb",
+    554.4
+   ],
+   [
+    "molasses",
+    396
+   ],
+   [
+    "bam",
+    396
+   ]
+  ]
+ }
+}
