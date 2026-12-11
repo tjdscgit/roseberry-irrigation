@@ -214,7 +214,8 @@ const ZN=id=>ZONES.find(z=>z.id===id);
    A plot with no zone, or a zone with no flow yet, keeps its own figures from Setup. */
 const ZFLOW=id=>{const z=id&&ZN(id);return z&&+z['Flow L/min']>0?z:null};
 const rawLine=a=>a.bedLen*a.tapeLph100/6000;
-function zoneSync(){ZK={};const drip={};
+const PUMPMAX=()=>+(window.__FERT.pump||{})['Max flow L/min']||0;
+function zoneSync(){ZK={};const drip={};if(PUMPMAX())S.injector.pairMax=PUMPMAX();
  S.areas.forEach(a=>{const z=ZFLOW(a.zoneId);if(!z)return;
   if(a.type==='drip'){(drip[a.zoneId]||=[]).push(a);return}
   a.flow=+z['Flow L/min'];if(+z['Flow bar'])a.flowBar=+z['Flow bar'];a.flowHeads=+z['Flow heads']||null;if(z['Flow source'])a.flowSrc=z['Flow source']});
@@ -430,7 +431,7 @@ function vSetup(){const I=S.injector,v=$('#view');
  v.innerHTML=`<div class="card"><h2>Injector &amp; pump</h2><label class="f" style="max-width:380px">Injector in the loop<select data-path="injector.active">${S.injectors.map(x=>`<option value="${esc(x.name)}"${x.name===I.active?' selected':''}>${esc(x.name)}</option>`).join('')}</select></label>
   ${S.injectors.map((x,k)=>`<div class="fields" style="border-bottom:1px solid var(--line);padding:8px 0">${fld('Injector',`injectors.${k}.name`,x.name,'text')}${fld('Passes itself (L/min)',`injectors.${k}.through`,x.through)}${fld('Typical draw (L/min)',`injectors.${k}.draw`,x.draw)}${fld('Out gauge target low (psi)',`injectors.${k}.outLo`,x.outLo)}${fld('Out gauge target high (psi)',`injectors.${k}.outHi`,x.outHi)}${fld('Notes',`injectors.${k}.note`,x.note,'text')}</div>`).join('')}
   <button data-addinj="1" style="margin:8px 0">+ Injector</button>
-  <div class="fields">${inj.map(([l,k])=>fld(l,'injector.'+k,I[k])).join('')}</div></div>
+  <div class="fields">${inj.filter(([,k])=>!(k==='pairMax'&&PUMPMAX())).map(([l,k])=>fld(l,'injector.'+k,I[k])).join('')}</div>${PUMPMAX()?`<p class="sm" style="margin:8px 0 0">Pump max flow: <b>${PUMPMAX()} L/min</b>, from the Pump card on the Zones tab. Change it there.</p>`:''}</div>
   <div class="card"><h2>Drum &amp; ruler</h2><p class="sm mute">Levels show as ruler readings wherever litres appear. If you fill in the ruler reading at two or more of your marks, those are used (best: they allow for the taper and dished bottom). Otherwise the diameter is used.</p>
   <div class="fields">${fld('Drum diameter (cm)','injector.drumDiam',I.drumDiam)}${fld('Ruler reads at the drum bottom (cm)','injector.rulerBase',I.rulerBase)}${fld('Drum size (L)','injector.drumMax',I.drumMax)}</div>
   <h3 style="margin:12px 0 4px">Ruler reading at your marks <span class="sm mute">(cm)</span></h3><div class="fields">${[25,50,75,100,125,150,175,200].map(l=>fld(`${l} L mark`,`injector.marks.${l}`,I.marks?.[l])).join('')}</div>
@@ -522,16 +523,17 @@ shell();
  if(!sb)sb=supabase.createClient('https://xgvmbuqefvpmzfbywqfw.supabase.co','sb_publishable_0Sjh0qMDrEYTnLGigxDkdQ_EizyMp1E',{auth:{storageKey:'roseberry_irrigation_auth'}});
  msg('<p>Loading fertigation settings…</p>');
  let session=null;try{session=(await sb.auth.getSession()).data.session}catch(e){}
- const cached=()=>{try{return{S:JSON.parse(localStorage.getItem('fert-state')||'null'),zones:JSON.parse(localStorage.getItem('fert-zones')||'[]')}}catch(e){return{}}};
- let S=null,at=null,zones=[],offline=false;
+ const cached=()=>{try{return{S:JSON.parse(localStorage.getItem('fert-state')||'null'),zones:JSON.parse(localStorage.getItem('fert-zones')||'[]'),pump:JSON.parse(localStorage.getItem('fert-pump')||'null')}}catch(e){return{}}};
+ let S=null,at=null,zones=[],offline=false,pump=null;
  if(!session&&navigator.onLine!==false){msg('<h2>Sign in first</h2><p>Open the <a href="./index.html" target="_top">irrigation app</a>, sign in with the farm password, then open the Fertigation tab.</p>');return}
  try{const [st,zn]=await Promise.all([sb.from('fertigation_settings').select('data,updated_at').eq('id','main').maybeSingle(),sb.from('irrigation_zones').select('*').order('Order')]);
   if(st.error)throw st.error;
   if(!st.data){msg('<h2>No fertigation settings yet</h2><p>The settings haven\'t been moved into the farm database. Run <code>supabase/fertigation_seed.sql</code> once.</p>');return}
   S=st.data.data;at=st.data.updated_at;zones=(zn.data||[]).map(z=>({id:z.id,Name:z.Name,Controller:z.Controller,Station:z.Station,'Device ID':z['Device ID'],'Flow L/min':z['Flow L/min'],'Flow bar':z['Flow bar'],'Flow heads':z['Flow heads'],'Flow source':z['Flow source']}));
-  try{localStorage.setItem('fert-zones',JSON.stringify(zones))}catch(e){}}
+  try{localStorage.setItem('fert-zones',JSON.stringify(zones))}catch(e){}
+  try{const pu=await sb.from('pump_settings').select('*').eq('id','main').maybeSingle();if(!pu.error&&pu.data){pump={'Max flow L/min':pu.data['Max flow L/min'],'Min flow L/min':pu.data['Min flow L/min']};localStorage.setItem('fert-pump',JSON.stringify(pump))}}catch(e){}}
  catch(e){const c=cached();if(!c.S){msg('<h2>Couldn\'t load the settings</h2><p>'+String(e&&e.message||e).replace(/</g,'&lt;')+'</p><p><button onclick="location.reload()">Try again</button></p>');return}
-  S=c.S;zones=c.zones||[];offline=true}
- window.__FERT={S,at,zones,sb,offline};
+  S=c.S;zones=c.zones||[];pump=c.pump||null;offline=true}
+ window.__FERT={S,at,zones,sb,offline,pump};
  const s=document.createElement('script');s.textContent=document.getElementById('main').textContent;document.body.appendChild(s)})();
 </script></body></html>

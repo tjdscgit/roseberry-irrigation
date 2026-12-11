@@ -302,6 +302,9 @@ nav.tabs svg { width:22px; height:22px; }
       <div class="switchrow" id="zHeadsRow"><span>Heads running when measured<br><span class="small muted">Leave blank if all were on</span></span><span class="row" style="gap:6px"><input type="number" id="zFlowHeads" min="1" max="200" step="1" inputmode="numeric" aria-label="Heads running when measured"> heads</span></div>
       <div class="switchrow"><span>Pump setting for normal watering</span><span class="row" style="gap:6px"><input type="number" id="zPumpBar" min="0.5" max="10" step="0.1" inputmode="decimal" placeholder="3.6" aria-label="Pump bar for normal watering"> bar</span></div>
       <div class="switchrow"><span>Area it waters<br><span class="small muted" id="zAreaHint"></span></span><span class="row" style="gap:6px"><input type="number" id="zArea" min="1" step="1" inputmode="decimal" aria-label="Watered area square metres"> m²</span></div>
+      <div class="switchrow" id="zMeasRow"><span><b>Measured</b> in the shed (not a paper figure)<br><span class="small muted">Untick for design figures and tape ratings</span></span><input type="checkbox" id="zMeasured" aria-label="Flow was measured"></div>
+      <div class="switchrow" id="zMeasOnRow">Measured on <input type="date" id="zMeasuredOn" aria-label="Date measured"></div>
+      <div class="switchrow" id="zFillRow"><span>Fill-and-flush time<br><span class="small muted">From the valve opening until every head sprays or every tape is full</span></span><span class="row" style="gap:6px"><input type="number" id="zFill" min="0" max="60" step="0.5" inputmode="decimal" placeholder="unknown" aria-label="Fill minutes"> min</span></div>
       <label class="field">Where the figure came from <input id="zFlowSrc" maxlength="300" placeholder="e.g. Measured 1 Dec with the meter"></label>
       <div class="small" id="zFlowSum" style="font-weight:600"></div>
     </section>
@@ -354,7 +357,42 @@ nav.tabs svg { width:22px; height:22px; }
         <p class="muted" id="howNow"></p>
       </div>
     </details>
+    <section class="card stack hidden" style="gap:8px" id="pumpCard"><div class="between"><h2>Pump</h2><button class="plain" id="pumpEdit">Edit</button></div><div id="pumpBody" class="stack small" style="gap:6px"></div></section>
     <section class="card stack" style="gap:8px"><h2>Recent runs</h2><div id="zoneRecent" class="stack" style="gap:8px"></div></section>
+  </div>
+
+  <!-- ============================================================ Pump editor -->
+  <div id="tab-pedit" class="wrap hidden">
+    <header class="top between">
+      <button class="plain" id="pBack2">Back</button>
+      <h2>Pump</h2>
+      <button class="primary" id="pumpSave">Save</button>
+    </header>
+    <section class="card stack">
+      <span class="small muted">Figures for the whole pump. The Fertigation tab uses the highest flow as its "too much for the pump" limit.</span>
+      <label class="field">Pump <input id="puName" maxlength="60"></label>
+      <div class="switchrow">Lowest flow it runs happily at <span class="row" style="gap:6px"><input type="number" id="puMin" min="0" step="1" inputmode="decimal" placeholder="unknown" aria-label="Lowest flow"> L/min</span></div>
+      <div class="switchrow">Highest flow it holds pressure for <span class="row" style="gap:6px"><input type="number" id="puMax" min="1" step="1" inputmode="decimal" placeholder="unknown" aria-label="Highest flow"> L/min</span></div>
+      <label class="field">Notes <textarea id="puNotes" rows="2" maxlength="500"></textarea></label>
+    </section>
+    <section class="card stack">
+      <h2>Readings</h2>
+      <span class="small muted">Zones run together (or alone through the injector): flow off the pump, the gauges and the dipstick draw.</span>
+      <div id="puRuns" class="stack" style="gap:8px"></div>
+      <h2 style="margin-top:8px">Add a reading</h2>
+      <div class="small">Zones running</div>
+      <div class="chips" id="prZones"></div>
+      <label class="field">Name it <input id="prLabel" maxlength="80" placeholder="e.g. E + H through the injector"></label>
+      <div class="switchrow">Pump setting <span class="row" style="gap:6px"><input type="number" id="prBar" min="0.5" max="10" step="0.1" inputmode="decimal" aria-label="Pump bar"> bar</span></div>
+      <div class="switchrow">Flow off the pump <span class="row" style="gap:6px"><input type="number" id="prFlow" min="0" step="0.1" inputmode="decimal" aria-label="Flow"> L/min</span></div>
+      <div class="switchrow">In gauge <span class="row" style="gap:6px"><input type="number" id="prIn" min="0" step="1" inputmode="decimal" aria-label="In psi"> psi</span></div>
+      <div class="switchrow">Out gauge <span class="row" style="gap:6px"><input type="number" id="prOut" min="0" step="1" inputmode="decimal" aria-label="Out psi"> psi</span></div>
+      <div class="switchrow"><span>Draw on the dipstick<br><span class="small muted">0 if it didn't draw, blank if not checked</span></span><span class="row" style="gap:6px"><input type="number" id="prDraw" min="0" step="0.01" inputmode="decimal" aria-label="Draw"> L/min</span></div>
+      <div class="switchrow">Date <input type="date" id="prDate" aria-label="Date"></div>
+      <label class="field">Notes <input id="prNotes" maxlength="300"></label>
+      <button id="prAdd">Add this reading</button>
+    </section>
+    <div style="height:20px"></div>
   </div>
 
   <!-- ============================================================ Health -->
@@ -451,6 +489,11 @@ async function load() {
     sb.from("weather_readings").select('"Observed at","Rain day mm","Temp C","RH pct","Wind m/s","Solar W/m2","Pressure hPa"')
       .gte('"Observed at"', new Date(realNow() - 7 * 86400000).toISOString()).limit(2000),
   ]);
+  // Pump-wide figures (supabase/pump_and_flow_details.sql). Until those tables exist, the Pump card hides.
+  const [pumpSet, pumpRuns] = await Promise.all([
+    sb.from("pump_settings").select("*").eq("id", "main").maybeSingle(),
+    sb.from("pump_runs").select("*").order('"Created at"'),
+  ]);
   for (const r of [zones, devices, commands, events, alerts, weather]) {
     if (r.error) {
       if (r.error.code === "PGRST301" || /JWT/i.test(r.error.message)) return showLogin();
@@ -462,6 +505,7 @@ async function load() {
   state = { zones: zones.data, devices: devices.data, commands: commands.data, events: events.data,
             alerts: alerts.data, weather: weather.data[0] || null, programs: programs.data || [],
             programsMissing, week: week.data || [], rain7: rainLastWeek(rainWeek.data || []), et7: etLastWeek(rainWeek.data || []),
+            pump: pumpSet.error ? null : (pumpSet.data || {}), pumpRuns: pumpRuns.error ? null : (pumpRuns.data || []),
             wxDays: new Set((rainWeek.data || []).map(r => new Date(r["Observed at"]).toLocaleDateString("en-CA", { timeZone: FARM_TZ }))).size, loadedAt: realNow() };
   render();
 }
@@ -589,9 +633,9 @@ function startedBy(zone, w) {
 // ---------------------------------------------------------------- render
 
 function render() {
-  for (const t of ["today", "programs", "edit", "zedit", "zones", "quick", "health", "fert"]) $("tab-" + t).classList.toggle("hidden", t !== tab);
+  for (const t of ["today", "programs", "edit", "zedit", "pedit", "zones", "quick", "health", "fert"]) $("tab-" + t).classList.toggle("hidden", t !== tab);
   if (tab === "fert" && !$("fertFrame").getAttribute("src")) $("fertFrame").setAttribute("src", "fertigation.html");   // load the mixer the first time only
-  for (const b of document.querySelectorAll("nav.tabs button")) b.classList.toggle("on", b.dataset.tab === (tab === "edit" ? "programs" : tab === "zedit" ? "zones" : tab === "quick" ? "today" : tab));
+  for (const b of document.querySelectorAll("nav.tabs button")) b.classList.toggle("on", b.dataset.tab === (tab === "edit" ? "programs" : tab === "zedit" || tab === "pedit" ? "zones" : tab === "quick" ? "today" : tab));
   renderToday();
   renderPrograms();
   if (document.activeElement?.id?.startsWith("min-")) zonesStale = true; else renderZones();
@@ -1007,7 +1051,11 @@ function zoneRate(z) {
   return area && z.Heads && z["Head flow L/hr"] ? z.Heads * z["Head flow L/hr"] / area : null;
 }
 // A figure not measured yet (design figure or tape rating) is shown as an estimate.
-function flowIsGuess(z) { return !z?.["Flow source"] || /design|rating|estimate|approx|not yet measured/i.test(z["Flow source"]); }
+function flowIsGuess(z) {
+  if (z && "Flow measured" in z) return !z["Flow measured"];
+  return !z?.["Flow source"] || /design|rating|estimate|approx|not yet measured/i.test(z["Flow source"]);
+}
+function fmtDate(d) { return d ? new Date(d + "T00:00:00").toLocaleDateString("en-AU", { day: "numeric", month: "short" }) : ""; }
 function fmtL(l) { return l >= 10000 ? `${(l / 1000).toFixed(1)} kL` : `${Math.round(l).toLocaleString("en-AU")} L`; }
 // Litres and mm for one zone running for so many minutes (either can be null).
 function waterFor(zoneOrId, minutes) {
@@ -1151,17 +1199,51 @@ function renderZones() {
     </div>`;
   }).join("") || `<p class="muted">No zones here.</p>`;
 
+  renderPump();
   $("zoneRecent").innerHTML = state.events.slice(0, 10).map(e => `<div class="runrow">
       <span>${esc(shortZone(e.Zone))} · ${e.Minutes} min</span>
       <span class="muted">${e["Started at"] ? fmtTime(e["Started at"]) : ""}${e.By ? " · " + esc(String(e.By).replace(/^program: /, "").replace(/ \(\d+\/\d+\)$/, "")) : e.Source === "bridge-observed" ? " · controller" : ""}</span></div>`).join("")
     || `<span class="muted small">No runs recorded yet.</span>`;
 }
 
+// ---- Pump (pump_settings, pump_runs)
+let prPicked = [];
+function runText(r) {
+  const zs = (r.Zones || []).map(shortZone).join(" + ");
+  const bits = [r["Pump bar"] != null ? `${r["Pump bar"]} bar` : "", r["Flow L/min"] != null ? `${r["Flow L/min"]} L/min` : "",
+    r["In psi"] != null || r["Out psi"] != null ? `in ${r["In psi"] ?? "?"} / out ${r["Out psi"] ?? "?"} psi` : "",
+    r["Draw L/min"] == null ? "" : Number(r["Draw L/min"]) === 0 ? "didn't draw" : `draws ${r["Draw L/min"]} L/min`].filter(Boolean).join(" · ");
+  return { title: r.Label || zs || "Reading", line: `${r.Label && zs ? zs + " · " : ""}${bits}${r["Measured on"] ? " · " + fmtDate(r["Measured on"]) : ""}` };
+}
+function renderPump() {
+  const p = state.pump, runs = state.pumpRuns;
+  $("pumpCard").classList.toggle("hidden", p == null || runs == null);
+  if (p == null || runs == null) return;
+  const range = p["Min flow L/min"] != null || p["Max flow L/min"] != null
+    ? `Runs happily from ${p["Min flow L/min"] ?? "?"} to ${p["Max flow L/min"] ?? "?"} L/min` : "Comfortable range not entered yet";
+  $("pumpBody").innerHTML = `<div><b>${esc(p.Pump || "Pump")}</b> · ${esc(range)}</div>`
+    + (runs.length ? runs.map(r => { const t = runText(r); return `<div><b>${esc(t.title)}</b><br><span class="muted">${esc(t.line)}</span></div>`; }).join("")
+      : `<div class="muted">No readings yet. Edit to add flows for the zones you run together.</div>`);
+}
+function drawPumpEditor() {
+  const p = state.pump || {};
+  $("puName").value = p.Pump || ""; $("puMin").value = p["Min flow L/min"] ?? ""; $("puMax").value = p["Max flow L/min"] ?? ""; $("puNotes").value = p.Notes || "";
+  $("puRuns").innerHTML = (state.pumpRuns || []).map(r => { const t = runText(r);
+    return `<div class="between small"><span><b>${esc(t.title)}</b><br><span class="muted">${esc(t.line)}</span>${r.Notes ? `<br><span class="muted">${esc(r.Notes)}</span>` : ""}</span><button class="plain" data-prdel="${esc(r.id)}" aria-label="Delete this reading">✕</button></div>`; }).join("")
+    || `<span class="small muted">None yet.</span>`;
+  drawPrZones();
+}
+function drawPrZones() {
+  $("prZones").innerHTML = state.zones.filter(z => z.Controller).map(z => `<button type="button" data-przone="${esc(z.id)}" class="${prPicked.includes(z.id) ? "on" : ""}">${esc(shortZone(z.id))}</button>`).join("");
+}
+
 // Zone editor: the flow fields as a row for irrigation_zones.
 function readFlowFields() {
   const n = id => { const v = $(id).value.trim(); return v === "" ? null : Number(v); };
   return { "Flow L/min": n("zFlowLpm"), "Flow bar": n("zFlowBar"), "Flow heads": n("zFlowHeads"),
-           "Pump bar": n("zPumpBar"), "Watered area m2": n("zArea"), "Flow source": $("zFlowSrc").value.trim() || null };
+           "Pump bar": n("zPumpBar"), "Watered area m2": n("zArea"), "Flow source": $("zFlowSrc").value.trim() || null,
+           ...($("zMeasRow").classList.contains("hidden") ? {} : {
+             "Flow measured": $("zMeasured").checked, "Flow measured on": $("zMeasuredOn").value || null, "Fill minutes": n("zFill") }) };
 }
 function checkFlowFields(f) {
   if (f["Flow L/min"] != null && !(f["Flow L/min"] >= 0 && f["Flow L/min"] <= 500)) return "Flow must be 0 to 500 L/min.";
@@ -1170,6 +1252,7 @@ function checkFlowFields(f) {
     if (f[k] != null && !(f[k] > 0 && f[k] <= 10)) return `${w} must be more than 0 and up to 10 bar.`;
   if (f["Flow heads"] != null && !(f["Flow heads"] >= 1)) return "Heads running must be 1 or more, or blank.";
   if (f["Watered area m2"] != null && !(f["Watered area m2"] > 0)) return "Area must be more than 0, or blank.";
+  if (f["Fill minutes"] != null && !(f["Fill minutes"] >= 0 && f["Fill minutes"] <= 60)) return "Fill-and-flush time must be 0 to 60 minutes, or blank.";
   return null;
 }
 function zFlowSummary() {
@@ -1187,7 +1270,9 @@ function flowLine(z) {
   if (!f && !r) return `<div class="small muted">Flow not measured yet · Edit to add it</div>`;
   const bits = [f ? `${f.toFixed(f < 10 ? 1 : 0)} L/min` : "", r ? `${r.toFixed(1)} mm an hour` : ""].filter(Boolean).join(" · ");
   const guess = !z["Measured precipitation mm/hr"] && flowIsGuess(z);
-  return `<div class="small" style="color:var(--ink-2)">${bits}${guess ? ' <span class="muted">(estimate, not measured)</span>' : ""}</div>`;
+  const when = !guess && z["Flow measured on"] ? ` <span class="muted">(measured ${esc(fmtDate(z["Flow measured on"]))})</span>` : "";
+  const fill = z["Fill minutes"] != null ? ` · fills in ${z["Fill minutes"]} min` : "";
+  return `<div class="small" style="color:var(--ink-2)">${bits}${fill}${guess ? ' <span class="muted">(paper figure, not measured)</span>' : when}</div>`;
 }
 
 function describeCommand(c) {
@@ -1397,6 +1482,11 @@ document.addEventListener("click", async e => {
     $("zPumpBar").value = z["Pump bar"] ?? "";
     $("zArea").value = z["Watered area m2"] ?? "";
     $("zFlowSrc").value = z["Flow source"] || "";
+    const hasMeas = "Flow measured" in z;
+    for (const id of ["zMeasRow", "zMeasOnRow", "zFillRow"]) $(id).classList.toggle("hidden", !hasMeas);
+    $("zMeasured").checked = !!z["Flow measured"];
+    $("zMeasuredOn").value = z["Flow measured on"] || "";
+    $("zFill").value = z["Fill minutes"] ?? "";
     const wl = (Number(z["Area width m"]) || 0) * (Number(z["Area length m"]) || 0);
     $("zAreaHint").textContent = wl ? `Blank = ${Math.round(wl)} m² (${z["Area width m"]} × ${z["Area length m"]} m from the Planner)` : "Needed for mm";
     $("zArea").placeholder = wl ? String(Math.round(wl)) : "unknown";
@@ -1405,6 +1495,41 @@ document.addEventListener("click", async e => {
     $("zWire").textContent = z.Controller === "Rain Bird" ? `Rain Bird station ${z.Station}`
       : `LinkTap ${z["Device ID"] || "?"}${z.Station ? " outlet " + z.Station : ""}`;
     tab = "zedit"; render(); window.scrollTo(0, 0);
+  } else if (t.id === "pumpEdit") {
+    prPicked = []; drawPumpEditor(); tab = "pedit"; render(); window.scrollTo(0, 0);
+  } else if (t.id === "pBack2") {
+    tab = "zones"; render();
+  } else if (d.przone) {
+    prPicked = prPicked.includes(d.przone) ? prPicked.filter(x => x !== d.przone) : [...prPicked, d.przone]; drawPrZones();
+  } else if (t.id === "pumpSave") {
+    const n = id => { const v = $(id).value.trim(); return v === "" ? null : Number(v); };
+    const row = { Pump: $("puName").value.trim() || null, "Min flow L/min": n("puMin"), "Max flow L/min": n("puMax"), Notes: $("puNotes").value.trim() || null, "Updated at": new Date().toISOString() };
+    if (row["Min flow L/min"] != null && !(row["Min flow L/min"] >= 0)) { alert("Lowest flow must be 0 or more."); return; }
+    if (row["Max flow L/min"] != null && !(row["Max flow L/min"] > 0)) { alert("Highest flow must be more than 0."); return; }
+    if (row["Min flow L/min"] != null && row["Max flow L/min"] != null && row["Min flow L/min"] > row["Max flow L/min"]) { alert("The lowest flow is more than the highest."); return; }
+    t.disabled = true;
+    const { error } = await sb.from("pump_settings").update(row).eq("id", "main");
+    t.disabled = false;
+    if (error) { alert("Couldn't save: " + error.message); return; }
+    tab = "zones"; await load();
+  } else if (t.id === "prAdd") {
+    const n = id => { const v = $(id).value.trim(); return v === "" ? null : Number(v); };
+    const row = { Zones: prPicked, Label: $("prLabel").value.trim() || null, "Pump bar": n("prBar"), "Flow L/min": n("prFlow"),
+      "In psi": n("prIn"), "Out psi": n("prOut"), "Draw L/min": n("prDraw"), "Measured on": $("prDate").value || null, Notes: $("prNotes").value.trim() || null };
+    if (!row.Zones.length) { alert("Tap the zones that were running."); return; }
+    if (row["Flow L/min"] == null) { alert("Enter the flow off the pump."); return; }
+    if (row["Pump bar"] != null && !(row["Pump bar"] > 0 && row["Pump bar"] <= 10)) { alert("Pump setting must be more than 0 and up to 10 bar."); return; }
+    t.disabled = true;
+    const { error } = await sb.from("pump_runs").insert(row);
+    t.disabled = false;
+    if (error) { alert("Couldn't save: " + error.message); return; }
+    for (const id of ["prLabel", "prBar", "prFlow", "prIn", "prOut", "prDraw", "prDate", "prNotes"]) $(id).value = "";
+    prPicked = []; await load(); drawPumpEditor();
+  } else if (d.prdel) {
+    if (!confirm("Delete this reading?")) return;
+    const { error } = await sb.from("pump_runs").delete().eq("id", d.prdel);
+    if (error) { alert("Couldn't delete: " + error.message); return; }
+    await load(); drawPumpEditor();
   } else if (t.id === "zBack") {
     zEditing = null; tab = "zones"; render();
   } else if (t.id === "zSave") {
