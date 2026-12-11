@@ -31,6 +31,9 @@ class ValveRef:
         return f"LinkTap {self.device_id} outlet {self.station}"
 
 
+DEFAULT_PUMP_BAR = 3.6   # EsyBox setting for normal irrigation
+
+
 @dataclass(frozen=True)
 class Zone:
     """A row of irrigation_zones, reduced to what the bridge needs."""
@@ -43,6 +46,39 @@ class Zone:
     max_minutes: float | None = None
     block: str = ""
     ignore_rain: bool = False      # under cover: programs water it even after rain or during a rain delay
+    # One set of flow figures per zone (migrations/20261212_1_zone_flow.sql), shared with the app and
+    # the Fertigation tab. Keep this maths in step with zoneFlow / zoneRate in index.html.
+    flow_lpm: float | None = None        # "Flow L/min", whole zone, as measured
+    flow_bar: float | None = None        # "Flow bar", pump setting when measured
+    pump_bar: float | None = None        # "Pump bar", pump setting for normal watering (blank = 3.6)
+    area_m2: float | None = None         # "Watered area m2", else Area width m x Area length m
+    measured_mmhr: float | None = None   # "Measured precipitation mm/hr" (catch cups), wins over flow
+    heads: float | None = None           # old fallback: heads x catalogue flow per head
+    head_lph: float | None = None
+
+    @property
+    def flow_now(self) -> float | None:
+        """L/min when the zone waters normally: measured flow scaled to the pump setting."""
+        if not self.flow_lpm or self.flow_lpm <= 0:
+            return None
+        run = self.pump_bar or DEFAULT_PUMP_BAR
+        return self.flow_lpm * (run / self.flow_bar) ** 0.5 if self.flow_bar else self.flow_lpm
+
+    @property
+    def mm_per_hour(self) -> float | None:
+        if self.measured_mmhr:
+            return self.measured_mmhr
+        f = self.flow_now
+        if self.area_m2 and f:
+            return f * 60 / self.area_m2
+        if self.area_m2 and self.heads and self.head_lph:
+            return self.heads * self.head_lph / self.area_m2
+        return None
+
+    def water(self, minutes: float) -> tuple[float | None, float | None]:
+        """(litres, mm) for a run of this many minutes; either is None when it can't be worked out."""
+        f, r = self.flow_now, self.mm_per_hour
+        return (f * minutes if f else None, r * minutes / 60 if r else None)
 
     @property
     def valve(self) -> ValveRef | None:
@@ -68,6 +104,14 @@ class Zone:
             max_minutes=num(row.get("Max minutes")),
             block=row.get("Block") or "",
             ignore_rain=bool(row.get("Ignore rain")),
+            flow_lpm=num(row.get("Flow L/min")),
+            flow_bar=num(row.get("Flow bar")),
+            pump_bar=num(row.get("Pump bar")),
+            area_m2=num(row.get("Watered area m2"))
+                or ((num(row.get("Area width m")) or 0) * (num(row.get("Area length m")) or 0)) or None,
+            measured_mmhr=num(row.get("Measured precipitation mm/hr")),
+            heads=num(row.get("Heads")),
+            head_lph=num(row.get("Head flow L/hr")),
         )
 
 

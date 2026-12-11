@@ -21,6 +21,21 @@ ZONES = [
  {"id":"51df90c2-e35c-4ee9-af4c-a5b69a23c418","Name":"Z11 — Greenhouse 3","Controller":"Rain Bird","Station":12,"Order":11},
  {"id":"1fdd0566-4db7-409b-a1e7-ebdd1a660757","Name":"Z12 — Greenhouses 4 & 5","Controller":"Rain Bird","Station":13,"Order":12},
  {"id":"4613aa94-375b-4ba5-abcc-b706f27bd23e","Name":"Z13 — Nursery","Controller":"LinkTap","Station":None,"Order":13}]
+# The same zones with the shared flow figures from migrations/20261212_1_zone_flow.sql (parsed, so the test
+# follows the migration), plus the Planner's area sizes the irrigation side uses for mm.
+FLOWROWS = re.findall(r"\('([0-9a-f-]{36})',\s*([\d.]+),\s*([\d.]+),\s*(null|\d+)(?:::float)?,\s*'([^']*)',\s*(null|\d+)(?:::float)?\)",
+                      open(os.path.join(ROOT, 'migrations', '20261212_1_zone_flow.sql')).read())
+AREAS = {'46d6d00d-e1a6-437f-8646-bdda473fa236': (25.3, 15), 'fde175f6-6edd-4b2d-92c1-3a6074786446': (22, 15)}
+assert len(FLOWROWS) == 12, len(FLOWROWS)
+ZONES_FLOW = []
+for z in ZONES:
+    r = next((r for r in FLOWROWS if r[0] == z['id']), None)
+    z2 = dict(z, **{'Max minutes': 60, 'Flow L/min': None, 'Flow bar': None, 'Flow heads': None, 'Flow source': None, 'Pump bar': None, 'Watered area m2': None})
+    if r:
+        z2.update({'Flow L/min': float(r[1]), 'Flow bar': float(r[2]), 'Flow heads': None if r[3] == 'null' else float(r[3]),
+                   'Flow source': r[4], 'Pump bar': 3.6, 'Watered area m2': None if r[5] == 'null' else float(r[5])})
+    if z['id'] in AREAS: z2['Area width m'], z2['Area length m'] = AREAS[z['id']]
+    ZONES_FLOW.append(z2)
 MOCK = open(os.path.join(ROOT, 'tests', 'mock_supabase.js')).read()
 srv = subprocess.Popen([sys.executable, '-m', 'http.server', '8765', '--bind', '127.0.0.1'], cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 time.sleep(1)
@@ -30,9 +45,9 @@ def check(cond, what):
     print(('PASS ' if cond else 'FAIL ') + what)
     if not cond: fails.append(what)
 
-def ctx(browser, w=1280, h=900, nosession=False):
+def ctx(browser, w=1280, h=900, nosession=False, zones=None, tables=None):
     c = browser.new_context(viewport={'width': w, 'height': h})
-    c.add_init_script(f"if(window===window.top){{window.__SEED={json.dumps(seed)};window.__ZONES={json.dumps(ZONES)};window.__NOSESSION={'true' if nosession else 'false'}}}")
+    c.add_init_script(f"if(window===window.top){{window.__SEED={json.dumps(seed)};window.__ZONES={json.dumps(zones or ZONES)};window.__TABLES={json.dumps(tables or {})};window.__NOSESSION={'true' if nosession else 'false'}}}")
     c.route('**/supabase-js@*/**', lambda r: r.fulfill(body=MOCK, content_type='application/javascript'))
     c.route(re.compile(r'https://fonts\.(googleapis|gstatic)\.com/.*'), lambda r: r.abort())
     return c
@@ -115,6 +130,63 @@ with sync_playwright() as pw:
     check(pg.is_visible('#tab-fert'), 'mixer stays loaded when you come back')
     check(not errs, f'no page errors in the irrigation app ({errs[:3]})')
     pg.screenshot(path=os.path.join(ROOT, 'tests', 'out_')+'irr_nav.png', clip={'x': 0, 'y': 760, 'width': 390, 'height': 84})
+    c.close()
+
+    # 7. Shared flow figures on the zones: the mixer takes them and its numbers don't change
+    c = ctx(b, zones=ZONES_FLOW); pg = c.new_page(); errs = []
+    pg.on('pageerror', lambda e: errs.append(str(e)))
+    pg.goto(BASE + '/fertigation.html'); pg.wait_for_selector('h1')
+    pg.click('#loadplan'); pg.wait_for_timeout(300)
+    zp = pg.evaluate(PLAN_SUMMARY); print('  tunnel plan, zone flows', zp)
+    check(json.loads(zp) == GOLD['tunnel_plan'], 'zone flows: tunnel plan still matches the golden numbers')
+    pg.evaluate(f"()=>{{localStorage.setItem('fert-sel',{json.dumps(json.dumps(fsel))});}}"); pg.reload(); pg.wait_for_selector('h1')
+    zf = pg.evaluate(PLAN_SUMMARY); print('  field, zone flows', zf)
+    check(json.loads(zf) == GOLD['field_DEH_mix2a'], 'zone flows: field D+E+H still matches the golden numbers')
+    pg.goto(BASE + '/fertigation.html#setup'); pg.wait_for_selector('[data-path="injector.rinseL"]')
+    st = pg.text_content('#view')
+    check('Flow from the Zones tab (Z4 — Plot D): 54.4 L/min at 4.8 bar, 9 heads running' in st, 'Setup shows D\'s flow comes from the Zones tab')
+    check('72.7 L/min for Z9' in st, 'Setup shows the GH1+GH2 zone total')
+    check(pg.locator('[data-path="areas.0.flow"]').count() == 0, 'D\'s flow can\'t be typed in Setup any more (one place to change it)')
+    # Measuring a zone changes the mixer: Z12 (GH4+GH5) measured at 50 L/min splits 25/25
+    check(not errs, f'no page errors with zone flows ({errs[:3]})')
+    c.close()
+    z12 = [dict(z, **({'Flow L/min': 50} if z['Name'].startswith('Z12') else {})) for z in ZONES_FLOW]
+    c = ctx(b, zones=z12); pg = c.new_page(); pg.goto(BASE + '/fertigation.html'); pg.wait_for_selector('h1')
+    g4 = pg.evaluate("()=>{const A=window.__FERT.S.areas.find(a=>a.id==='GH4');return __E.active(A,__E.norm(A,__E.defSel(A))).flow}")
+    check(abs(g4 - 25) < 0.05, f'a measured zone total flows into the tunnels ({g4:.2f} L/min for GH4)')
+    c.close()
+
+    # 8. Irrigation side: litres and mm per cycle from the same figures
+    D = '46d6d00d-e1a6-437f-8646-bdda473fa236'; H = 'fde175f6-6edd-4b2d-92c1-3a6074786446'
+    prog = {'id': 'p1', 'Name': 'Morning field', 'Enabled': True, 'Days': ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'],
+            'Start times': ['23:59'], 'Steps': [{'zone': D, 'minutes': 30}, {'zone': H, 'minutes': 20}], 'Rain skip mm': None}
+    c = ctx(b, 390, 844, zones=ZONES_FLOW, tables={'irrigation_programs': [prog]}); pg = c.new_page(); errs = []
+    pg.on('pageerror', lambda e: errs.append(str(e)))
+    pg.goto(BASE + '/index.html'); pg.wait_for_selector('#plan .plan')
+    # D: 54.4 L/min at 4.8 bar -> 47.1 at 3.6 bar; 30 min = 1,413 L. H: 39.2 x 20 = 784 L. Total 2,197 L.
+    today = pg.inner_text('#plan'); print('  today:', today.replace('\n', ' | '))
+    check('80 min' not in today and '50 min · 2,197 L' in today, 'Today shows litres for each program cycle')
+    pg.click('nav.tabs button[data-tab="programs"]'); pg.wait_for_timeout(200)
+    check('50 min · 2,197 L' in pg.inner_text('#programList'), 'Programs list shows litres per cycle')
+    pg.click('[data-edit="p1"]'); pg.wait_for_timeout(200)
+    ed = pg.inner_text('#pSteps'); print('  editor:', ed.replace('\n', ' | '))
+    check('1,413 L · 3.7 mm' in ed and '784 L · 2.4 mm' in ed, 'program editor shows litres and mm for each zone')
+    pg.fill('[data-stepmin="0"]', '60'); pg.dispatch_event('[data-stepmin="0"]', 'input')
+    check('2,827 L · 7.4 mm' in pg.inner_text('#pSteps') and '80 min · 3,611 L' in pg.inner_text('#pTotal'), 'editor amounts follow the minutes as you type')
+    pg.click('#editBack'); pg.click('nav.tabs button[data-tab="zones"]'); pg.wait_for_timeout(200)
+    zt = pg.inner_text('#zones')
+    check('47 L/min · 7.4 mm an hour' in zt, 'Zones tab shows D\'s flow and mm an hour')
+    check('(estimate, not measured)' in zt, 'design figures are marked as estimates')
+    pg.screenshot(path=os.path.join(ROOT, 'tests', 'out_')+'irr_zones.png', full_page=True)
+    pg.click(f'[data-zedit="{D}"]'); pg.wait_for_timeout(200)
+    check('At 3.6 bar: 47.1 L/min' in pg.inner_text('#zFlowSum'), 'zone editor shows the flow worked out at the normal pump setting')
+    pg.fill('#zFlowLpm', '50'); pg.fill('#zFlowBar', '3.6'); pg.dispatch_event('#zFlowBar', 'input')
+    check('At 3.6 bar: 50.0 L/min' in pg.inner_text('#zFlowSum'), 'zone editor summary follows what you type')
+    pg.click('#zSave'); pg.wait_for_timeout(400)
+    zd = pg.evaluate(f"()=>window.__MOCK.zones.find(z=>z.id==='{D}')")
+    check(zd['Flow L/min'] == 50 and zd['Flow bar'] == 3.6 and zd['Flow heads'] == 9, 'saving the zone writes the shared flow figures')
+    pg.screenshot(path=os.path.join(ROOT, 'tests', 'out_')+'irr_zones_after.png', full_page=True)
+    check(not errs, f'no page errors on the irrigation side ({errs[:3]})')
     c.close()
 
     # 6. Not signed in

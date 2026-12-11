@@ -631,12 +631,17 @@ class Bridge:
 
     async def _log_event(self, run: Run, minutes: float, how: str) -> str | None:
         z = run.zone
+        litres, mm = z.water(minutes)
+        amount = ", ".join(x for x in (f"about {litres:,.0f} L" if litres else "",
+                                       f"{mm:.1f} mm" if mm else "") if x)
         row = {
             "Date": farm_date(run.started_at), "Block": z.block, "Bed": [],
-            "Minutes": round(minutes, 1), "Applied mm": None,
+            "Minutes": round(minutes, 1), "Applied mm": round(mm, 1) if mm else None,
             "Source": "bridge" if run.command_id else "bridge-observed",
             "By": run.requested_by,
-            "Notes": f"{z.name}: {minutes:.0f} min, {how}. Depth (mm) not worked out yet.",
+            "Notes": f"{z.name}: {minutes:.0f} min, {how}. "
+                     + (f"{amount[0].upper()}{amount[1:]} (from the zone's flow figures)." if amount
+                        else "Depth (mm) not worked out: no flow figures for this zone yet."),
             "Created at": iso_z(self.now()),
             "Zone": z.id, "Command": run.command_id, "Started at": iso(run.started_at),
         }
