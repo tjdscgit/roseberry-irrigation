@@ -380,7 +380,7 @@ nav.tabs svg { width:22px; height:22px; }
       <span class="small muted">Zones run together (or alone through the injector): flow off the pump, the gauges and the dipstick draw.</span>
       <div id="puRuns" class="stack" style="gap:8px"></div>
       <h2 style="margin-top:8px">Add a reading</h2>
-      <div class="small">Zones running</div>
+      <div class="small">Plots running <span class="muted">(the same plots as in the Fertigation tab, so the mixer can use this reading)</span></div>
       <div class="chips" id="prZones"></div>
       <label class="field">Name it <input id="prLabel" maxlength="80" placeholder="e.g. E + H through the injector"></label>
       <label class="field">Injector in the loop <select id="prInj"></select></label>
@@ -389,7 +389,8 @@ nav.tabs svg { width:22px; height:22px; }
       <div class="switchrow">Flow off the pump <span class="row" style="gap:6px"><input type="number" id="prFlow" min="0" step="0.1" inputmode="decimal" aria-label="Flow"> L/min</span></div>
       <div class="switchrow">In gauge <span class="row" style="gap:6px"><input type="number" id="prIn" min="0" step="1" inputmode="decimal" aria-label="In psi"> psi</span></div>
       <div class="switchrow">Out gauge <span class="row" style="gap:6px"><input type="number" id="prOut" min="0" step="1" inputmode="decimal" aria-label="Out psi"> psi</span></div>
-      <div class="switchrow"><span>Draw on the dipstick<br><span class="small muted">0 if it didn't draw, blank if not checked</span></span><span class="row" style="gap:6px"><input type="number" id="prDraw" min="0" step="0.01" inputmode="decimal" aria-label="Draw"> L/min</span></div>
+      <div class="switchrow"><span>Jar test<br><span class="small muted">How much it drew, and how long that took</span></span><span class="row" style="gap:6px"><input type="number" id="prJarL" min="0" step="0.05" inputmode="decimal" aria-label="Litres drawn" style="width:70px"> L in <input type="number" id="prJarS" min="1" step="1" inputmode="numeric" aria-label="Seconds" style="width:70px"> s</span></div>
+      <div class="switchrow"><span>Draw<br><span class="small muted">Worked out from the jar test. 0 if it didn't draw, blank if not checked</span></span><span class="row" style="gap:6px"><input type="number" id="prDraw" min="0" step="0.01" inputmode="decimal" aria-label="Draw"> L/min</span></div>
       <div class="switchrow">Date <input type="date" id="prDate" aria-label="Date"></div>
       <label class="field">Notes <input id="prNotes" maxlength="300"></label>
       <button id="prAdd">Add this reading</button>
@@ -509,6 +510,7 @@ async function load() {
   state = { zones: zones.data, devices: devices.data, commands: commands.data, events: events.data,
             alerts: alerts.data, weather: weather.data[0] || null, programs: programs.data || [],
             programsMissing, week: week.data || [], rain7: rainLastWeek(rainWeek.data || []), et7: etLastWeek(rainWeek.data || []),
+            areas: (fertData?.areas || []).map(a => ({ id: a.id, name: a.name, zoneId: a.zoneId || null })),
             injectors: (fertData?.injectors || []).map(x => x.name).filter(Boolean), activeInjector: fertData?.injector?.active || null,
             pump: pumpSet.error ? null : (pumpSet.data || {}), pumpRuns: pumpRuns.error ? null : (pumpRuns.data || []),
             wxDays: new Set((rainWeek.data || []).map(r => new Date(r["Observed at"]).toLocaleDateString("en-CA", { timeZone: FARM_TZ }))).size, loadedAt: realNow() };
@@ -945,6 +947,10 @@ document.addEventListener("input", e => {
     }
     quickSummary();
   }
+  if (e.target.id === "prJarL" || e.target.id === "prJarS") {
+    const l = Number($("prJarL").value), sec = Number($("prJarS").value);
+    if (l > 0 && sec > 0) $("prDraw").value = Math.round(l / (sec / 60) * 100) / 100;
+  }
   if (zEditing && /^z(FlowLpm|FlowBar|FlowHeads|PumpBar|Area)$/.test(e.target.id)) zFlowSummary();
   if (!editing) return;
   if (d.time != null) editing["Start times"][+d.time] = e.target.value;
@@ -1221,11 +1227,11 @@ function byInjector(runs) {
   return [...groups.entries()];
 }
 function runText(r) {
-  const zs = (r.Zones || []).map(shortZone).join(" + ");
+  const zs = r.Plots?.length ? r.Plots.map(id => state.areas?.find(a => a.id === id)?.name || id).join(" + ") : (r.Zones || []).map(shortZone).join(" + ");
   const bits = [r["Pump bar"] != null ? `${r["Pump bar"]} bar` : "", r["Flow L/min"] != null ? `${r["Flow L/min"]} L/min` : "",
     r["In psi"] != null || r["Out psi"] != null ? `in ${r["In psi"] ?? "?"} / out ${r["Out psi"] ?? "?"} psi` : "",
     MAINLINE[r.Mainline] || "",
-    r["Draw L/min"] == null ? "" : Number(r["Draw L/min"]) === 0 ? "didn't draw" : `draws ${r["Draw L/min"]} L/min`].filter(Boolean).join(" · ");
+    r["Draw L/min"] == null ? "" : Number(r["Draw L/min"]) === 0 ? "didn't draw" : `draws ${r["Draw L/min"]} L/min${r["Jar L"] && r["Jar s"] ? ` (${r["Jar L"]} L in ${r["Jar s"]} s)` : ""}`].filter(Boolean).join(" · ");
   return { title: r.Label || zs || "Reading", line: `${r.Label && zs ? zs + " · " : ""}${bits}${r["Measured on"] ? " · " + fmtDate(r["Measured on"]) : ""}` };
 }
 function renderPump() {
@@ -1249,8 +1255,10 @@ function drawPumpEditor() {
     || `<span class="small muted">None yet.</span>`;
   drawPrZones();
 }
+// The reading's plots (the mixer's plot ids, e.g. "E", "GH1"); falls back to zones if the mixer's settings aren't there.
 function drawPrZones() {
-  $("prZones").innerHTML = state.zones.filter(z => z.Controller).map(z => `<button type="button" data-przone="${esc(z.id)}" class="${prPicked.includes(z.id) ? "on" : ""}">${esc(shortZone(z.id))}</button>`).join("");
+  const list = state.areas?.length ? state.areas.map(a => [a.id, a.name]) : state.zones.filter(z => z.Controller).map(z => [z.id, shortZone(z.id)]);
+  $("prZones").innerHTML = list.map(([id, name]) => `<button type="button" data-przone="${esc(id)}" class="${prPicked.includes(id) ? "on" : ""}">${esc(name)}</button>`).join("");
 }
 
 // Zone editor: the flow fields as a row for irrigation_zones.
@@ -1530,9 +1538,12 @@ document.addEventListener("click", async e => {
     tab = "zones"; await load();
   } else if (t.id === "prAdd") {
     const n = id => { const v = $(id).value.trim(); return v === "" ? null : Number(v); };
-    const row = { Zones: prPicked, Label: $("prLabel").value.trim() || null, "Pump bar": n("prBar"), "Flow L/min": n("prFlow"),
+    const byPlot = state.areas?.length;
+    const row = { Plots: byPlot ? prPicked : null,
+      Zones: byPlot ? [...new Set(prPicked.map(id => state.areas.find(a => a.id === id)?.zoneId).filter(Boolean))] : prPicked,
+      "Jar L": n("prJarL"), "Jar s": n("prJarS"), Label: $("prLabel").value.trim() || null, "Pump bar": n("prBar"), "Flow L/min": n("prFlow"),
       "In psi": n("prIn"), "Out psi": n("prOut"), "Draw L/min": n("prDraw"), Injector: $("prInj").value || null, Mainline: $("prMain").value || null, "Measured on": $("prDate").value || null, Notes: $("prNotes").value.trim() || null };
-    if (!row.Zones.length) { alert("Tap the zones that were running."); return; }
+    if (!prPicked.length) { alert("Tap the plots that were running."); return; }
     if (row["Flow L/min"] == null) { alert("Enter the flow off the pump."); return; }
     if (row["Pump bar"] != null && !(row["Pump bar"] > 0 && row["Pump bar"] <= 10)) { alert("Pump setting must be more than 0 and up to 10 bar."); return; }
     t.disabled = true;
@@ -1540,7 +1551,7 @@ document.addEventListener("click", async e => {
     t.disabled = false;
     if (error) { alert("Couldn't save: " + error.message); return; }
     $("prMain").value = "";
-    for (const id of ["prLabel", "prBar", "prFlow", "prIn", "prOut", "prDraw", "prDate", "prNotes"]) $(id).value = "";
+    for (const id of ["prJarL", "prJarS", "prLabel", "prBar", "prFlow", "prIn", "prOut", "prDraw", "prDate", "prNotes"]) $(id).value = "";
     prPicked = []; await load(); drawPumpEditor();
   } else if (d.prdel) {
     if (!confirm("Delete this reading?")) return;
