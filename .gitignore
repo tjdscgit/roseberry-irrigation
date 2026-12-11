@@ -1,2 +1,19 @@
+# Web app test output
 tests/out_*.png
+
+# Secrets: config.toml holds passwords and keys. Only config.example.toml is committed.
+config.toml
+.env
+.env.*
+
+# Old hand-written test scripts with keys typed into them
+scratch/
+
+# Bridge records and local files: never committed
+/logs/
+/data/
+venv/
 __pycache__/
+*.pyc
+.pytest_cache/
+android/out/

@@ -1,0 +1,141 @@
+{
+  "code": 0,
+  "msg": "success",
+  "time": "1793390477",
+  "data": {
+    "outdoor": {
+      "temperature": {
+        "time": "1793390476",
+        "unit": "℃",
+        "value": "14.3"
+      },
+      "feels_like": {
+        "time": "1793390476",
+        "unit": "℃",
+        "value": "14.3"
+      },
+      "app_temp": {
+        "time": "1793390476",
+        "unit": "℃",
+        "value": "15.6"
+      },
+      "dew_point": {
+        "time": "1793390476",
+        "unit": "℃",
+        "value": "14.1"
+      },
+      "humidity": {
+        "time": "1793390476",
+        "unit": "%",
+        "value": "99"
+      }
+    },
+    "indoor": {
+      "temperature": {
+        "time": "1793390476",
+        "unit": "℃",
+        "value": "18.4"
+      },
+      "humidity": {
+        "time": "1793390476",
+        "unit": "%",
+        "value": "72"
+      },
+      "dew_point": {
+        "time": "1793390476",
+        "unit": "℃",
+        "value": "13.3"
+      },
+      "feels_like": {
+        "time": "1793390476",
+        "unit": "℃",
+        "value": "18.4"
+      },
+      "app_tempin": {
+        "time": "1793390476",
+        "unit": "℃",
+        "value": "19.4"
+      }
+    },
+    "solar_and_uvi": {
+      "solar": {
+        "time": "1793390476",
+        "unit": "W/m²",
+        "value": "70.9"
+      },
+      "uvi": {
+        "time": "1793390476",
+        "unit": "",
+        "value": "0"
+      }
+    },
+    "rainfall": {
+      "rain_rate": {
+        "time": "1793390476",
+        "unit": "mm/hr",
+        "value": "0.0"
+      },
+      "daily": {
+        "time": "1793390476",
+        "unit": "mm",
+        "value": "0.0"
+      },
+      "event": {
+        "time": "1793390476",
+        "unit": "mm",
+        "value": "0.0"
+      },
+      "weekly": {
+        "time": "1793390476",
+        "unit": "mm",
+        "value": "42.7"
+      },
+      "monthly": {
+        "time": "1793390476",
+        "unit": "mm",
+        "value": "159.5"
+      },
+      "yearly": {
+        "time": "1793390476",
+        "unit": "mm",
+        "value": "1070.4"
+      }
+    },
+    "wind": {
+      "wind_speed": {
+        "time": "1793390476",
+        "unit": "m/s",
+        "value": "0.0"
+      },
+      "wind_gust": {
+        "time": "1793390476",
+        "unit": "m/s",
+        "value": "0.0"
+      },
+      "wind_direction": {
+        "time": "1793390476",
+        "unit": "º",
+        "value": "274"
+      }
+    },
+    "pressure": {
+      "relative": {
+        "time": "1793390476",
+        "unit": "hPa",
+        "value": "1006.6"
+      },
+      "absolute": {
+        "time": "1793390476",
+        "unit": "hPa",
+        "value": "1006.6"
+      }
+    },
+    "battery": {
+      "sensor_array": {
+        "time": "1793390476",
+        "unit": "",
+        "value": "0"
+      }
+    }
+  }
+}
