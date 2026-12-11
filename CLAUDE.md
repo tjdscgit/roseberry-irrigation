@@ -1,6 +1,6 @@
 # Roseberry Irrigation — notes for Claude Code
 
-This repo is Taylor's irrigation controller app for Roseberry Growers, a certified-organic (ACO) market garden at Roseberry Creek near Kyogle, NSW. It's a single-file web app (installable on a phone), hosted from `main`, backed by the farm's Supabase project `xgvmbuqefvpmzfbywqfw`. The same database also backs the Roseberry Planner.
+This repo is Taylor's irrigation controller app for Roseberry Growers, a certified-organic (ACO) market garden at Roseberry Creek near Kyogle, NSW. It's a web app (installable on a phone), hosted from `main` by GitHub Pages, plus the bridge program on the shed PC that drives the Rain Bird and LinkTap. The app is backed by the farm's Supabase project `xgvmbuqefvpmzfbywqfw`. The same database also backs the Roseberry Planner.
 
 **Who you're working with.** Taylor builds apps by describing what he wants. He doesn't read or debug code, so:
 - explain changes in plain words, in terms of what he'll see on screen;
@@ -15,7 +15,10 @@ This repo is Taylor's irrigation controller app for Roseberry Growers, a certifi
 | `fertigation.html` | The Fertigation tab: the mixer, shown in an `<iframe id="fertFrame">` inside `index.html`. |
 | `supabase/fertigation_migration.sql` | The tables and functions the tab uses. **Already applied** to the live database on 9 Dec 2026. |
 | `supabase/fertigation_seed.sql` | The settings as first moved in. **Already applied.** Only inserts when no row exists, so it can't overwrite later saves. |
-| `tests/` | Browser tests with a stand-in for Supabase, plus golden numbers. See *Testing*. |
+| `tests/` | Browser tests for the Fertigation tab (`test_fertigation.py`, with a stand-in for Supabase and golden numbers), plus the bridge's own tests (`test_*.py`, run with pytest). See *Testing*. |
+| `bridge/`, `service/`, `tools/`, `migrations/`, `config.example.toml` | The irrigation bridge that runs on the shed PC. See *The irrigation bridge*. |
+| `android/` | The phone app: the web app in an Android wrapper, with live zone cards. |
+| `README.md`, `BRIEF.md`, `docs/` | The bridge's fuller notes and original brief. |
 
 ## Fertigation tab — how it fits together
 
@@ -191,12 +194,33 @@ Before building it:
 - Whether to add Molasses (and Copper Essentials) to the Planner's `spray_products`, so they appear on logged records.
 - The E + H paired run not drawing (see above).
 
+## The irrigation bridge
+
+The bridge is the program on the shed PC that actually turns water on and off. The web app never talks to the controllers; it only writes requests to Supabase.
+
+- **What it does.**
+  - Picks up requests from `irrigation_commands` (start, stop, quick water, run a queue of zones, snooze), checks them against the safety rules in `bridge/safety.py`, sends them to the Rain Bird (ESP-ME3 + LNK2, stations) or the LinkTap gateway (over MQTT, via Mosquitto), and marks each request done, rejected or failed with a plain reason.
+  - Runs the programs saved in `irrigation_programs` (`bridge/programs.py`), including rain skip, heat-only programs and topping up a zone a controller restart cut short.
+  - Records each finished run in `irrigation_events`, reports controller status in `device_status`, reads the Ecowitt weather station, and sends alerts by ntfy only (no email).
+  - Every start is sent with its run time, so a zone still stops by itself if the bridge or the PC dies.
+  - **One Rain Bird station at a time** (`rainbird_at_once = 1` in `config.toml`); a second start is refused with "already running; stop it first". Rain Bird has no "stop one station" command, only "stop everything". This matters for paired fertigation runs.
+- **Where it runs.** On the shed PC, from `C:\irrigation`, using the Python in `C:\irrigation\venv`. Keep the bridge files at the paths they're at in this repo (`bridge/`, `service/`, etc.); the scheduled task runs `venv\Scripts\python.exe -m bridge` from that folder.
+- **Starting and restarting.**
+  - It runs as a Windows scheduled task, **"Irrigation Bridge"**, as SYSTEM. It starts with the PC and the task re-starts it within 10 minutes if it dies. Set up once with `service\install-task.ps1` (Admin PowerShell).
+  - It reads its code and `config.toml` when it starts, so **pulling new code or changing settings does nothing until it restarts**. To restart: Task Scheduler > "Irrigation Bridge" > End, then Run (or restart the PC). Check on it with `service\status.ps1`, or the Health tab in the app.
+  - Only one copy can run at once; a second copy refuses to start.
+  - **Don't restart it, or run anything against the real Rain Bird or LinkTap, without asking Taylor first**, and never while he's not on site.
+- **`config.toml` stays on the shed PC.** It holds the Rain Bird password, LinkTap/MQTT login, the Supabase service key and the ntfy topic/token. It's in `.gitignore` and must never be committed (this repo is public). `config.example.toml` is the blank template; add new settings there with empty values. `logs/`, `data/` and `scratch/` also stay local.
+- **Testing the bridge.** `venv\Scripts\python.exe -m pytest` runs its tests against stand-in controllers; nothing is sent to the real ones.
+
 ## Testing
 
 ```
 pip install playwright && python -m playwright install chromium
 python tests/test_fertigation.py
 ```
+
+The bridge's tests: `venv\Scripts\python.exe -m pytest` (needs `requirements-dev.txt`).
 
 The test serves the repo locally and replaces supabase-js with `tests/mock_supabase.js`. It checks:
 - the tab loads;

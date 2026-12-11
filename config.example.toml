@@ -1,0 +1,90 @@
+# Roseberry irrigation bridge settings.
+#
+# Copy this file to config.toml (same folder) and fill in the blanks.
+# config.toml is private: it is never saved into git, so passwords and keys
+# only ever live on this PC. Leave a password blank to switch that part off
+# until you are ready.
+#
+# Every device has `mock = true` to start with: the bridge uses a pretend
+# version of it. Switch them to real one at a time, only during a supervised test.
+
+[bridge]
+# dry_run: the bridge logs what it WOULD do and never sends a start or stop
+# (reading weather and device status still happens).
+dry_run = true
+heartbeat_seconds = 60
+log_dir = "C:/irrigation/logs"
+
+[safety]
+# Absolute ceiling for any run, on top of each zone's own "Max minutes".
+max_run_minutes = 120
+# A start/stop request older than this is thrown away, never run late.
+command_expiry_seconds = 120
+# If the bridge restarts while a run IT started is still going, stop that run.
+# Runs from the controllers' own schedules or apps are always left alone.
+stop_own_runs_on_startup = true
+# On a clean shutdown, stop any runs the bridge started (not the controllers' own).
+stop_own_runs_on_shutdown = true
+
+[supabase]
+url = "https://xgvmbuqefvpmzfbywqfw.supabase.co"
+# A SECRET key made just for the bridge (Supabase > Project Settings > API Keys).
+# Never put this key in the planner or anywhere a browser can see it.
+service_key = ""
+poll_seconds = 10
+
+[rainbird]
+enabled = true
+mock = true
+# Stations allowed to run at the same time. 1 = one after another (safe default).
+# Raise only after checking the pump can feed them together. Rain Bird has no "stop one
+# station" command: with two running, Stop on either one stops both.
+# Tested 31/10/2026 on our ESP-ME3: a second start REPLACES the first, so keep this at 1.
+stations_at_once = 1
+host = "10.1.1.246"
+password = ""
+poll_seconds = 45
+timeout_seconds = 10
+retries = 3
+
+[linktap]
+enabled = true
+mock = true
+# false = watch-only: the bridge listens but never sends the gateway a command.
+# LinkTap warns not to start/stop the same valve from its app and from here at once.
+control = false
+# Mosquitto runs on this PC.
+mqtt_host = "127.0.0.1"
+mqtt_port = 1883
+mqtt_username = "linktap"
+mqtt_password = ""
+gateway_id = "08996835004B1200"
+
+[ecowitt]
+enabled = true
+mock = true
+application_key = ""
+api_key = ""
+mac = "BC:FF:4D:0F:4D:A1"
+poll_seconds = 120
+# Save one reading to Supabase this often (readings are kept forever).
+store_every_minutes = 10
+
+[programs]
+# Programs made in the app. Off until tested on site: while false, programs can be set up
+# in the app but the bridge never runs them.
+enabled = false
+# The shed PC keeps its own copy of the programs here, so they run with the internet down.
+data_dir = "C:/irrigation/data"
+
+[alerts]
+# Same ntfy setup as the Outback Monitor. A separate topic lets you mute
+# irrigation alerts on their own; reusing the Outback topic also works.
+ntfy_server = "https://ntfy.sh"
+ntfy_topic = ""
+ntfy_token = ""
+# Google Apps Script watchdog, so you hear about it if the bridge itself stops.
+# Set up in build step 8.
+watchdog_url = ""
+watchdog_secret = ""
+watchdog_minutes = 15
