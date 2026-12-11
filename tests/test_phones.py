@@ -65,7 +65,7 @@ def test_controller_run_has_no_end_and_phone_error_is_harmless():
     pc.send = boom
     asyncio.run(pc.sync([lt], T0))           # must not raise
     pc.send = lambda e, b: _ok(sent, e, b)
-    asyncio.run(pc.sync([lt], T0))
+    asyncio.run(pc.sync([lt], T0 + timedelta(minutes=1)))   # tried again a minute later
     card = sent[0][1]["cards"][0]
     assert card["end"] is None and card["start"] is None and card["by"] == "controller"
 
@@ -73,3 +73,53 @@ def test_controller_run_has_no_end_and_phone_error_is_harmless():
 async def _ok(sent, e, b):
     sent.append((e, json.loads(b)))
     return 200
+
+
+def refusing_rig(**phones):
+    store = MemoryStore()
+    store.phone_rows = [{"Token": "t1", "Endpoint": "https://ntfy.sh/upOLD?up=1", "Device": "SM-G996B"},
+                        {"Token": "t2", "Endpoint": "https://ntfy.sh/upNEW?up=1", "Device": "Pixel 9"}]
+    tries, stuck = [], []
+
+    async def send(endpoint, body):
+        tries.append(endpoint)
+        return 507 if "OLD" in endpoint else 200
+
+    async def on_stuck(name, why):
+        stuck.append((name, why))
+
+    return PhoneCards(store, send=send, on_stuck=on_stuck), tries, stuck
+
+
+def test_a_refusing_phone_is_tried_less_often_and_the_other_still_gets_cards():
+    pc, tries, stuck = refusing_rig()
+    for s in range(0, 30 * 60, 6):                         # half an hour of 6-second rounds, watering
+        asyncio.run(pc.sync([run()], T0 + timedelta(seconds=s)))
+    old = [t for t in tries if "OLD" in t]
+    assert len(old) <= 7, len(old)                        # was 300 before: every round
+    assert any("NEW" in t for t in tries)
+    assert stuck == []
+
+
+def test_a_phone_refusing_for_a_day_is_reported_once():
+    pc, tries, stuck = refusing_rig()
+    for m in range(0, 26 * 60, 5):
+        asyncio.run(pc.sync([run()], T0 + timedelta(minutes=m)))
+    assert stuck == [("SM-G996B", "its push service answered HTTP 507")]
+
+
+def test_a_blip_only_delays_a_card_a_minute():
+    store = MemoryStore()
+    store.phone_rows = [{"Token": "t1", "Endpoint": "https://ntfy.sh/upABC?up=1"}]
+    answers, sent = [500], []
+
+    async def send(endpoint, body):
+        sent.append(json.loads(body))
+        return answers.pop(0) if answers else 200
+
+    pc = PhoneCards(store, send=send)
+    asyncio.run(pc.sync([run()], T0))
+    asyncio.run(pc.sync([run()], T0 + timedelta(seconds=30)))     # still waiting
+    asyncio.run(pc.sync([run()], T0 + timedelta(seconds=61)))     # tried again, and taken
+    assert len(sent) == 2 and sent[1]["cards"][0]["zone"] == "z4"
+    assert not pc.retry_at
