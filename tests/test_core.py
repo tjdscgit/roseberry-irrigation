@@ -19,7 +19,8 @@ from bridge.timeutil import iso
 
 ZONES = [
     {"id": "z3", "Name": "Z3 — Plot C", "Block": "C", "Controller": "Rain Bird", "Station": 5, "Max minutes": 60},
-    {"id": "z4", "Name": "Z4 — Plot D", "Block": "D", "Controller": "Rain Bird", "Station": 6, "Max minutes": 60},
+    {"id": "z4", "Name": "Z4 — Plot D", "Block": "D", "Controller": "Rain Bird", "Station": 6, "Max minutes": 60,
+     "Flow L/min": 54.4, "Flow bar": 4.8, "Pump bar": 3.6, "Area width m": 25.3, "Area length m": 15},
     {"id": "z13", "Name": "Z13 — Nursery", "Block": "", "Controller": "LinkTap",
      "Device ID": "DFC16835004B1200", "Max minutes": 120},
     {"id": "z99", "Name": "Z99 — unlinked"},
@@ -117,6 +118,18 @@ async def test_start_runs_then_logs_the_finished_run(rig):
     [event] = rig.store.events
     assert event["Zone"] == "z3" and event["Block"] == "C" and event["Minutes"] == 20.0
     assert event["Source"] == "bridge" and event["By"] == "tester" and event["Applied mm"] is None
+    assert "no flow figures" in event["Notes"]
+
+
+async def test_finished_run_records_litres_and_mm_from_the_zone_flow(rig):
+    # Plot D: 54.4 L/min measured at 4.8 bar -> 47.1 L/min at 3.6 bar; 30 min = 1,413 L over 379.5 m2 = 3.7 mm
+    rig.request("start", "z4", Minutes=30)
+    await rig.run_commands()
+    rig.time.advance(30 * 60 + 1)
+    await rig.bridge.poll(RAIN_BIRD)
+    [event] = rig.store.events
+    assert event["Applied mm"] == 3.7
+    assert "About 1,413 L, 3.7 mm" in event["Notes"]
 
 
 async def test_over_the_zone_limit_is_refused_and_device_untouched(rig):

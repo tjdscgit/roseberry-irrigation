@@ -23,13 +23,26 @@
       }
     }
     if (q.table === 'irrigation_zones' && q.op === 'select') return { data: M.zones, error: null };
+    if (q.table === 'irrigation_zones' && q.op === 'update') {
+      const id = (q.filters.find(f => f[0] === 'id') || [])[1], z = M.zones.find(z => z.id === id);
+      if (z) Object.assign(z, JSON.parse(JSON.stringify(q.payload)));
+      M.writes.push('zone'); return { data: z ? [z] : [], error: null };
+    }
+    const T = top.__TABLES && top.__TABLES[q.table];
+    if (T) {
+      const id = (q.filters.find(f => f[0] === 'id') || [])[1];
+      if (q.op === 'select') { const rows = id ? T.filter(r => r.id === id) : T; return { data: q.single ? (rows[0] || null) : rows, error: null }; }
+      if (q.op === 'update') { T.filter(r => r.id === id).forEach(r => Object.assign(r, JSON.parse(JSON.stringify(q.payload)))); M.writes.push(q.table); return { data: [], error: null }; }
+      if (q.op === 'insert') { T.push({ id: 'new' + (M.n++), ...JSON.parse(JSON.stringify(q.payload)) }); M.writes.push(q.table); return { data: [], error: null }; }
+      if (q.op === 'delete') { const i = T.findIndex(r => r.id === id); if (i >= 0) T.splice(i, 1); return { data: [], error: null }; }
+    }
     return { data: q.single ? null : [], error: null };
   }
   function qb(table) {
     const q = { table, op: 'select', filters: [], single: false };
     const api = {
       select() { return api }, eq(k, v) { q.filters.push([k, v]); return api }, order() { return api }, limit() { return api },
-      in() { return api }, gte() { return api }, lte() { return api }, gt() { return api }, lt() { return api }, is() { return api }, not() { return api },
+      in() { return api }, neq() { return api }, gte() { return api }, lte() { return api }, gt() { return api }, lt() { return api }, is() { return api }, not() { return api },
       maybeSingle() { q.single = true; return api }, single() { q.single = true; return api },
       update(p) { q.op = 'update'; q.payload = p; return api }, upsert(p) { q.op = 'upsert'; q.payload = p; return api },
       insert(p) { q.op = 'insert'; q.payload = p; return api }, delete() { q.op = 'delete'; return api },

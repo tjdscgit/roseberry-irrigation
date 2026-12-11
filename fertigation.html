@@ -98,6 +98,7 @@ migrate();
 let SEL;try{SEL=JSON.parse(localStorage.getItem('fert-sel')||'null')}catch(e){}
 if(!SEL||!SEL.items)SEL={recipe:'mix2a',items:S.recipes[0].items.map(i=>({...i})),areas:{},drumV:'',draws:{}};
 let dirty=!!window.__FERT.localNewer;
+let ZK={};/* drip tunnels: scale on tape figures so a zone's tunnels add up to its flow on the Zones tab (see zoneSync) */
 const keepSel=()=>{try{localStorage.setItem('fert-sel',JSON.stringify(SEL))}catch(e){}};
 const P=id=>S.products.find(p=>p.id===id);
 const INJ=()=>S.injectors.find(x=>x.name===S.injector.active)||S.injectors[0];
@@ -113,7 +114,7 @@ const fmtAmt=(v,u)=>u==='g'?(v>=1000?r1(v/1000)+' kg':Math.round(v)+' g'):(v>=10
 
 /* ---------- engine (pure maths; portable to the Planner) ---------- */
 const E={
- lpmLine:a=>a.bedLen*a.tapeLph100/6000,
+ lpmLine:a=>a.bedLen*a.tapeLph100/6000*(ZK[a.id]||1),
  heads:a=>a.laterals.reduce((t,l)=>t+(+l.heads||0),0)||1,
  defSel(a){return a.type==='drip'?{on:false,run:0,lines:Array.from({length:a.beds},()=>Array(a.linesPerBed).fill(true))}:{on:false,run:0,lat:a.laterals.map(l=>!!l.on)}},
  norm(a,s){if(a.type==='drip'){s.lines=Array.from({length:a.beds},(_,b)=>Array.from({length:a.linesPerBed},(_,k)=>s.lines?.[b]?.[k]??true))}else{s.lat=a.laterals.map((l,i)=>s.lat?.[i]??!!l.on)}return s},
@@ -195,7 +196,7 @@ const E={
     const rate=+i.r*.1*x.dose/100;
     if(i.p.fertMax&&rate>i.p.fertMax*1.001)warn('stop',`${nm}: ${i.p.name} lands at ${r1(rate)} ${i.p.unit==='g'?'kg':'L'}/ha, over the label max of ${i.p.fertMax}.`);
    });
-   if(x.a.type==='overhead'&&/Design|Approx/.test(x.a.flowSrc))warn('info',`${nm}: flow is a design figure. Measure it (bucket or meter) and enter it in Setup.`);
+   if(x.a.type==='overhead'&&/Design|Approx/.test(x.a.flowSrc))warn('info',`${nm}: flow is a design figure. Measure it (bucket or meter) and enter it ${ZFLOW(x.a.zoneId)?'on the Zones tab (Edit)':'in Setup'}.`);
    if(x.a.type==='drip'){const on=x.act.per.filter(n=>n>0);if(Math.min(...on)!==Math.max(...on))warn('caution',`${nm}: beds have different numbers of lines on, so beds with fewer lines get less product.`)}});
   items.forEach(i=>{const lo=i.p.fertMin;if(lo&&+i.r*.1<lo)warn('info',`${i.p.name}: ${r1(i.r*.1)} ${i.p.unit==='g'?'kg':'L'}/ha is below the label fertigation range (${lo}–${i.p.fertMax}). Fine for little-and-often.`)});
   runs.forEach(r=>{const nm=`Run ${r.n} (${r.items.map(i=>i.a.name).join(' + ')})`;
@@ -208,6 +209,22 @@ const E={
 
 /* ---------- irrigation zones (irrigation_zones in the farm database) ---------- */
 const ZN=id=>ZONES.find(z=>z.id===id);
+/* One set of flow figures per zone: irrigation_zones "Flow L/min", "Flow bar", "Flow heads", "Flow source" (edited on the Zones tab).
+   Overhead plots on a zone take its figures as they are; drip tunnels sharing a zone are scaled so their tape flows add up to the zone's flow.
+   A plot with no zone, or a zone with no flow yet, keeps its own figures from Setup. */
+const ZFLOW=id=>{const z=id&&ZN(id);return z&&+z['Flow L/min']>0?z:null};
+const rawLine=a=>a.bedLen*a.tapeLph100/6000;
+const PUMPMAX=()=>+(window.__FERT.pump||{})['Max flow L/min']||0;
+function zoneSync(){ZK={};const drip={};if(PUMPMAX())S.injector.pairMax=PUMPMAX();
+ S.areas.forEach(a=>{const z=ZFLOW(a.zoneId);if(!z)return;
+  if(a.type==='drip'){(drip[a.zoneId]||=[]).push(a);return}
+  a.flow=+z['Flow L/min'];if(+z['Flow bar'])a.flowBar=+z['Flow bar'];a.flowHeads=+z['Flow heads']||null;if(z['Flow source'])a.flowSrc=z['Flow source']});
+ Object.entries(drip).forEach(([id,L])=>{const full=L.reduce((t,a)=>t+a.beds*a.linesPerBed*rawLine(a),0);if(!(full>0))return;
+  const k=Math.round(+ZFLOW(id)['Flow L/min']/full*1000)/1000;if(k!==1)L.forEach(a=>ZK[a.id]=k)})}
+const zoneFlowNote=a=>{const z=ZFLOW(a.zoneId);if(!z)return'';
+ if(a.type==='drip'){const L=S.areas.filter(o=>o.type==='drip'&&o.zoneId===a.zoneId),share=a.beds*a.linesPerBed*E.lpmLine(a);
+  return`<p class="sm" style="grid-column:1/-1;margin:4px 0">Zone flow from the Zones tab: <b>${r1(+z['Flow L/min'])} L/min</b> for ${esc(z.Name)}${L.length>1?` (${L.map(o=>esc(o.name)).join(' + ')}). The tape figures here only set how it splits: ${esc(a.name)} gets ${r1(share)} L/min with every line on`:''}${ZK[a.id]?`, tape figures scaled ×${ZK[a.id]} to match`:''}. ${esc(z['Flow source']||'')}</p>`}
+ return`<p class="sm" style="grid-column:1/-1;margin:4px 0">Flow from the Zones tab (${esc(z.Name)}): <b>${r1(+z['Flow L/min'])} L/min</b> at ${+z['Flow bar']||'?'} bar${+z['Flow heads']?`, ${+z['Flow heads']} heads running`:''}. ${esc(z['Flow source']||'')} Change it on the Zones tab → Edit.</p>`};
 const zLabel=z=>z?`${z.Name}${z.Controller==='Rain Bird'&&z.Station!=null?`, Rain Bird station ${z.Station}`:z.Controller?`, ${z.Controller}`:''}`:'hand valve';
 function zoneSel(a,p){const known=!a.zoneId||ZN(a.zoneId);return`<label class="f">Irrigation zone<select data-path="${p}zoneId"><option value=""${a.zoneId?'':' selected'}>— hand valve / none —</option>${ZONES.map(z=>`<option value="${esc(z.id)}"${a.zoneId===z.id?' selected':''}>${esc(zLabel(z))}</option>`).join('')}${known?'':`<option value="${esc(a.zoneId)}" selected>Zone not found (${esc(a.zoneId.slice(0,8))}…)</option>`}</select></label>`}
 function zoneTxt(r){const zs=[...new Set(r.items.map(x=>x.a.zoneId||''))];return` <span class="sm mute">(${zs.map(z=>esc(zLabel(ZN(z)))).join(' · ')})</span>`}
@@ -223,7 +240,7 @@ function zoneSteps(pl){return pl.runs.map(r=>({run:r.n,zones:[...new Set(r.items
 
 /* ---------- views ---------- */
 const route=()=>(location.hash||'#run').slice(1);
-function shell(){const r=route(),tabs=[['run','Run'],['pairing','Pairing'],['setup','Setup'],['products','Products']];
+function shell(){zoneSync();const r=route(),tabs=[['run','Run'],['pairing','Pairing'],['setup','Setup'],['products','Products']];
  $('#root').innerHTML=`<header><div class="top"><div><h1>Fertigation Mixer</h1><small>Roseberry Growers · ${S.injector.drumMax} L drum · ${esc(INJ().name)} · ${S.injector.fertBar} bar field / ${barFor('drip')} bar drip</small></div><div id="inst"></div></div><nav>${tabs.map(([k,t])=>`<a href="#${k}"${k===r?' aria-current="page"':''}>${t}</a>`).join('')}</nav></header><main id="view"></main><div class="savebar${dirty?'':' hide'}" id="sb"><span>Unsaved changes to settings</span><span class="row"><button id="discard">Discard</button><button class="acc" id="save">Save settings</button></span></div>`;
  ({run:vRun,pairing:vPair,setup:vSetup,products:vProd}[r]||vRun)();installBtn()}
 
@@ -402,19 +419,19 @@ function vSetup(){const I=S.injector,v=$('#view');
  const inj=[['Field pump (bar)','fertBar'],['Drip pump (bar)','dripBar'],['Drip out gauge low (psi)','dripOutLo'],['Drip out gauge high (psi)','dripOutHi'],['Normal pump (bar)','normalBar'],['Min flow past injector (L/min)','margin'],['Edge zone (L/min past injector)','edge'],['Pump max flow (L/min)','pairMax'],['Default draw (L/min)','defaultDraw'],['Min inject time (min)','minInject'],['Rinse water (L)','rinseL'],['Mix & set-up (min)','mixMin'],['Changeover between runs (min)','changeMin'],['Overhead flush: 1 = follow with normal irrigation, 0 = timed flush','flushIrr'],['Overhead flush depth (mm)','flushMm'],['Pre-wet overhead (min)','prewetOverhead'],['Pre-wet drip (min)','prewetDrip'],['Flush drip (min)','flushDrip'],['Max blocks per run','maxPerRun'],['Uneven dose warning (±%)','unevenTol'],['BAM max psi','bamPsiMax'],['Filter loss (psi)','filterLossPsi']];
  const ar=S.areas.map((a,i)=>{const p=`areas.${i}.`;const act=E.active(a,E.norm(a,E.defSel(a)));
   const common=`${fld('Name',p+'name',a.name,'text')}${groupSel(a,p)}${zoneSel(a,p)}${fld('Valve note',p+'zone',a.zone,'text')}<label class="f">Planner block<select data-path="${p}plannerBlock"><option value=""${a.plannerBlock?'':' selected'}>— none —</option>${PB_LIST.map(b=>`<option${a.plannerBlock===b?' selected':''}>${b}</option>`).join('')}</select></label>${a.type==='drip'?'':fld('Planner beds (blank = whole block)',p+'plannerBeds',a.plannerBeds,'text','placeholder="e.g. AB1-AB11"')}${fld('Beds',p+'beds',a.beds)}${fld('Bed length (m)',p+'bedLen',a.bedLen)}`;
-  const spec=a.type==='drip'?`${fld('Bed width (m)',p+'bedWidth',a.bedWidth)}${fld('Drip lines per bed',p+'linesPerBed',a.linesPerBed)}${nozSel(a,i)}${fld('Tape L/h per 100 m',p+'tapeLph100',a.tapeLph100)}`
-   :`${fld('Bed + path pitch (m)',p+'pitch',a.pitch)}${fld('Measured flow (L/min)',p+'flow',a.flow)}${fld('…measured at pump (bar)',p+'flowBar',a.flowBar??S.injector.normalBar)}${fld('Heads running when measured',p+'flowHeads',a.flowHeads)}${nozSel(a,i)}${fld('In psi (bypass shut)',p+'psiIn',a.psiIn)}${fld('Out psi',p+'psiOut',a.psiOut)}`;
+  const spec=a.type==='drip'?`${fld('Bed width (m)',p+'bedWidth',a.bedWidth)}${fld('Drip lines per bed',p+'linesPerBed',a.linesPerBed)}${nozSel(a,i)}${fld('Tape L/h per 100 m',p+'tapeLph100',a.tapeLph100)}${zoneFlowNote(a)}`
+   :`${fld('Bed + path pitch (m)',p+'pitch',a.pitch)}${ZFLOW(a.zoneId)?zoneFlowNote(a):`${fld('Measured flow (L/min)',p+'flow',a.flow)}${fld('…measured at pump (bar)',p+'flowBar',a.flowBar??S.injector.normalBar)}${fld('Heads running when measured',p+'flowHeads',a.flowHeads)}`}${nozSel(a,i)}${fld('In psi (bypass shut)',p+'psiIn',a.psiIn)}${fld('Out psi',p+'psiOut',a.psiOut)}`;
   const lats=a.type==='drip'?'':`<h3 style="margin:12px 0 4px">Laterals <span class="sm mute">(ticked = normally on)</span></h3>${a.laterals.map((l,k)=>`<div class="row" style="margin:4px 0"><input type="checkbox" data-path="areas.${i}.laterals.${k}.on" data-t="bool"${l.on?' checked':''} aria-label="${esc(l.name)} on"><input type="text" data-path="areas.${i}.laterals.${k}.name" value="${esc(l.name)}" style="width:140px"><input type="number" data-path="areas.${i}.laterals.${k}.heads" value="${l.heads}" style="width:70px" aria-label="heads"> heads <button data-dellat="${i}|${k}" aria-label="Remove lateral">✕</button></div>`).join('')}<button data-addlat="${i}">+ Lateral</button>`;
   return`<details class="card"><summary><span style="font:700 20px 'Barlow Condensed'">${esc(a.name)}</span> <span class="sm mute">${a.type==='drip'?'drip':'overhead'} · ${Math.round(act.area)} m² · ${act.flow.toFixed(1)} L/min · ${r1(act.flow/act.area*60)} mm/h${a.draw?` · draw ${a.draw} L/min`:''}</span></summary>
    <div class="fields" style="margin-top:10px">${common}${spec}${fld('Jug-test draw (L/min)',p+'draw',a.draw)}</div>
    <h3 style="margin:12px 0 4px">Tested setting <span class="sm mute">(overrides the estimate when this plot runs on its own)</span></h3>
-   <div class="fields"><label class="row sm" style="align-self:end"><input type="checkbox" data-path="${p}tested" data-t="bool"${a.tested?' checked':''}> Tested and drawing</label>${fld('Run at pump (bar)',p+'runBar',a.runBar,'number','placeholder="default"')}<label class="f">Mainline when injecting<select data-path="${p}mainline"><option value=""${!a.mainline?' selected':''}>—</option><option value="shut"${a.mainline==='shut'?' selected':''}>Fully shut</option><option value="part"${a.mainline==='part'?' selected':''}>Part-open</option></select></label>${fld('Out gauge when drawing (psi)',p+'outPsi',a.outPsi)}</div>${fld('Test note',p+'testNote',a.testNote,'text')}${fld('Flow source',p+'flowSrc',a.flowSrc,'text')}${fld('Notes',p+'notes',a.notes,'text')}${lats}
+   <div class="fields"><label class="row sm" style="align-self:end"><input type="checkbox" data-path="${p}tested" data-t="bool"${a.tested?' checked':''}> Tested and drawing</label>${fld('Run at pump (bar)',p+'runBar',a.runBar,'number','placeholder="default"')}<label class="f">Mainline when injecting<select data-path="${p}mainline"><option value=""${!a.mainline?' selected':''}>—</option><option value="shut"${a.mainline==='shut'?' selected':''}>Fully shut</option><option value="part"${a.mainline==='part'?' selected':''}>Part-open</option></select></label>${fld('Out gauge when drawing (psi)',p+'outPsi',a.outPsi)}</div>${fld('Test note',p+'testNote',a.testNote,'text')}${a.type!=='drip'&&ZFLOW(a.zoneId)?'':fld('Flow source',p+'flowSrc',a.flowSrc,'text')}${fld('Notes',p+'notes',a.notes,'text')}${lats}
    <h3 style="margin:12px 0 4px">Rules</h3><div class="row">${Object.entries(TAGS).map(([k,t])=>`<label class="row sm"><input type="checkbox" data-tag="${i}|${k}"${(a.tags||[]).includes(k)?' checked':''}> ${t}</label>`).join('')}</div>
    <div class="row" style="margin-top:12px"><button data-delarea="${i}">Delete ${esc(a.name)}</button></div></details>`}).join('');
  v.innerHTML=`<div class="card"><h2>Injector &amp; pump</h2><label class="f" style="max-width:380px">Injector in the loop<select data-path="injector.active">${S.injectors.map(x=>`<option value="${esc(x.name)}"${x.name===I.active?' selected':''}>${esc(x.name)}</option>`).join('')}</select></label>
   ${S.injectors.map((x,k)=>`<div class="fields" style="border-bottom:1px solid var(--line);padding:8px 0">${fld('Injector',`injectors.${k}.name`,x.name,'text')}${fld('Passes itself (L/min)',`injectors.${k}.through`,x.through)}${fld('Typical draw (L/min)',`injectors.${k}.draw`,x.draw)}${fld('Out gauge target low (psi)',`injectors.${k}.outLo`,x.outLo)}${fld('Out gauge target high (psi)',`injectors.${k}.outHi`,x.outHi)}${fld('Notes',`injectors.${k}.note`,x.note,'text')}</div>`).join('')}
   <button data-addinj="1" style="margin:8px 0">+ Injector</button>
-  <div class="fields">${inj.map(([l,k])=>fld(l,'injector.'+k,I[k])).join('')}</div></div>
+  <div class="fields">${inj.filter(([,k])=>!(k==='pairMax'&&PUMPMAX())).map(([l,k])=>fld(l,'injector.'+k,I[k])).join('')}</div>${PUMPMAX()?`<p class="sm" style="margin:8px 0 0">Pump max flow: <b>${PUMPMAX()} L/min</b>, from the Pump card on the Zones tab. Change it there.</p>`:''}</div>
   <div class="card"><h2>Drum &amp; ruler</h2><p class="sm mute">Levels show as ruler readings wherever litres appear. If you fill in the ruler reading at two or more of your marks, those are used (best: they allow for the taper and dished bottom). Otherwise the diameter is used.</p>
   <div class="fields">${fld('Drum diameter (cm)','injector.drumDiam',I.drumDiam)}${fld('Ruler reads at the drum bottom (cm)','injector.rulerBase',I.rulerBase)}${fld('Drum size (L)','injector.drumMax',I.drumMax)}</div>
   <h3 style="margin:12px 0 4px">Ruler reading at your marks <span class="sm mute">(cm)</span></h3><div class="fields">${[25,50,75,100,125,150,175,200].map(l=>fld(`${l} L mark`,`injector.marks.${l}`,I.marks?.[l])).join('')}</div>
@@ -435,9 +452,9 @@ function vProd(){const v=$('#view');
 const setPath=(path,val)=>{const k=path.split('.');let o=S;for(let i=0;i<k.length-1;i++)o=o[k[i]];o[k[k.length-1]]=val};
 const SBHTML='<span>Unsaved changes to settings</span><span class="row"><button id="discard">Discard</button><button class="acc" id="save">Save settings</button></span>';const markDirty=()=>{dirty=true;const b=$('#sb');if(b){if(!b.querySelector('#save'))b.innerHTML=SBHTML;b.classList.remove('hide')}};
 document.addEventListener('change',e=>{const t=e.target,d=t.dataset;
- if(d.path){let val=d.t==='bool'?t.checked:d.t==='tags'?t.value.split(/\s+/).filter(Boolean):t.type==='number'?(t.value===''?null:+t.value):t.value;setPath(d.path,val);if(d.path==='injector.flushIrr'){S.injector.flushMode=+val?'irrigate':'timed';delete S.injector.flushIrr}markDirty();if(d.rerun){vRun();return}if(route()==='setup'&&d.path==='injector.active'){vSetup();return}if(route()==='setup'&&/laterals|beds|linesPerBed|nozzles\.\d+\.type|marks|drumDiam|rulerBase/.test(d.path))vSetup();return}
+ if(d.path){let val=d.t==='bool'?t.checked:d.t==='tags'?t.value.split(/\s+/).filter(Boolean):t.type==='number'?(t.value===''?null:+t.value):t.value;setPath(d.path,val);if(d.path.startsWith('areas.'))zoneSync();if(d.path==='injector.flushIrr'){S.injector.flushMode=+val?'irrigate':'timed';delete S.injector.flushIrr}markDirty();if(d.rerun){vRun();return}if(route()==='setup'&&d.path==='injector.active'){vSetup();return}if(route()==='setup'&&/zoneId|tapeLph100|bedLen|laterals|beds|linesPerBed|nozzles\.\d+\.type|marks|drumDiam|rulerBase/.test(d.path))vSetup();return}
  if(d.noz!==undefined){const a=S.areas[+d.noz],n=S.nozzles.find(x=>x.name===t.value);if(!n)return;a.nozzle=n.name;
-  if(a.type==='drip'){a.tapeLph100=n.rate;a.flowSrc=`From tape rating: ${n.name}`}else{const h=+a.flowHeads||E.heads(a);a.flow=r1(n.rate*h);a.flowSrc=`Estimate: ${n.name} at ${n.rate} L/min × ${h} heads. Measure to confirm — the supply pipe can cap it (F on lavender measured 5.6/head, not more)`}
+  if(a.type==='drip'){a.tapeLph100=n.rate;a.flowSrc=`From tape rating: ${n.name}`}else if(ZFLOW(a.zoneId)){/* flow comes from the zone */}else{const h=+a.flowHeads||E.heads(a);a.flow=r1(n.rate*h);a.flowSrc=`Estimate: ${n.name} at ${n.rate} L/min × ${h} heads. Measure to confirm — the supply pipe can cap it (F on lavender measured 5.6/head, not more)`}
   markDirty();vSetup();return}
  if(d.tag){const[i,k]=d.tag.split('|');const a=S.areas[+i];a.tags=(a.tags||[]).filter(x=>x!==k);if(t.checked)a.tags.push(k);markDirty();return}
  if(d.pick){const s=SEL.areas[d.pick];s.on=t.checked;if(s.on&&!s.run)s.run=Math.max(0,...Object.values(SEL.areas).map(x=>x.on?x.run||0:0))+1;keepSel();vRun();return}
@@ -506,16 +523,17 @@ shell();
  if(!sb)sb=supabase.createClient('https://xgvmbuqefvpmzfbywqfw.supabase.co','sb_publishable_0Sjh0qMDrEYTnLGigxDkdQ_EizyMp1E',{auth:{storageKey:'roseberry_irrigation_auth'}});
  msg('<p>Loading fertigation settings…</p>');
  let session=null;try{session=(await sb.auth.getSession()).data.session}catch(e){}
- const cached=()=>{try{return{S:JSON.parse(localStorage.getItem('fert-state')||'null'),zones:JSON.parse(localStorage.getItem('fert-zones')||'[]')}}catch(e){return{}}};
- let S=null,at=null,zones=[],offline=false;
+ const cached=()=>{try{return{S:JSON.parse(localStorage.getItem('fert-state')||'null'),zones:JSON.parse(localStorage.getItem('fert-zones')||'[]'),pump:JSON.parse(localStorage.getItem('fert-pump')||'null')}}catch(e){return{}}};
+ let S=null,at=null,zones=[],offline=false,pump=null;
  if(!session&&navigator.onLine!==false){msg('<h2>Sign in first</h2><p>Open the <a href="./index.html" target="_top">irrigation app</a>, sign in with the farm password, then open the Fertigation tab.</p>');return}
  try{const [st,zn]=await Promise.all([sb.from('fertigation_settings').select('data,updated_at').eq('id','main').maybeSingle(),sb.from('irrigation_zones').select('*').order('Order')]);
   if(st.error)throw st.error;
   if(!st.data){msg('<h2>No fertigation settings yet</h2><p>The settings haven\'t been moved into the farm database. Run <code>supabase/fertigation_seed.sql</code> once.</p>');return}
-  S=st.data.data;at=st.data.updated_at;zones=(zn.data||[]).map(z=>({id:z.id,Name:z.Name,Controller:z.Controller,Station:z.Station,'Device ID':z['Device ID']}));
-  try{localStorage.setItem('fert-zones',JSON.stringify(zones))}catch(e){}}
+  S=st.data.data;at=st.data.updated_at;zones=(zn.data||[]).map(z=>({id:z.id,Name:z.Name,Controller:z.Controller,Station:z.Station,'Device ID':z['Device ID'],'Flow L/min':z['Flow L/min'],'Flow bar':z['Flow bar'],'Flow heads':z['Flow heads'],'Flow source':z['Flow source']}));
+  try{localStorage.setItem('fert-zones',JSON.stringify(zones))}catch(e){}
+  try{const pu=await sb.from('pump_settings').select('*').eq('id','main').maybeSingle();if(!pu.error&&pu.data){pump={'Max flow L/min':pu.data['Max flow L/min'],'Min flow L/min':pu.data['Min flow L/min']};localStorage.setItem('fert-pump',JSON.stringify(pump))}}catch(e){}}
  catch(e){const c=cached();if(!c.S){msg('<h2>Couldn\'t load the settings</h2><p>'+String(e&&e.message||e).replace(/</g,'&lt;')+'</p><p><button onclick="location.reload()">Try again</button></p>');return}
-  S=c.S;zones=c.zones||[];offline=true}
- window.__FERT={S,at,zones,sb,offline};
+  S=c.S;zones=c.zones||[];pump=c.pump||null;offline=true}
+ window.__FERT={S,at,zones,sb,offline,pump};
  const s=document.createElement('script');s.textContent=document.getElementById('main').textContent;document.body.appendChild(s)})();
 </script></body></html>

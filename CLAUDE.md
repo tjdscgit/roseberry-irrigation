@@ -20,6 +20,17 @@ This repo is Taylor's irrigation controller app for Roseberry Growers, a certifi
 | `android/` | The phone app: the web app in an Android wrapper, with live zone cards. |
 | `README.md`, `BRIEF.md`, `docs/` | The bridge's fuller notes and original brief. |
 
+## Flow figures: one set per zone
+
+Each zone's flow lives in `irrigation_zones` (added by `migrations/20261212_1_zone_flow.sql`): `Flow L/min` (whole zone, running normally), `Flow bar` (pump setting when measured), `Flow heads` (overhead: heads on when measured; blank = all), `Flow source`, `Pump bar` (normal watering, blank = 3.6) and `Watered area m2` (blank = `Area width m` × `Area length m`). Taylor edits them on Zones → Edit.
+
+- **Irrigation side** (`zoneFlow`, `zoneRate`, `waterFor` in `index.html`): flow at the pump setting = Flow L/min × √(Pump bar ÷ Flow bar); mm/h = that × 60 ÷ area. A catch-cup `Measured precipitation mm/hr` wins over it; zones with no flow fall back to heads × `Head flow L/hr`. Today, Programs (list and editor), Quick water and Zones show litres and mm per run or cycle.
+- **Bridge** (`Zone.flow_now`, `Zone.mm_per_hour` in `bridge/models.py`, same maths): fills `Applied mm` and puts litres in `Notes` on each finished run in `irrigation_events`.
+- **Fertigation tab** (`zoneSync()` in `fertigation.html`): an overhead plot on a zone with a flow takes `Flow L/min`, `Flow bar`, `Flow heads` and `Flow source` from the zone (Setup shows them read-only). Drip tunnels sharing a zone keep their tape figures for the split, scaled (factor rounded to 0.001) so they add up to the zone's flow. Plots with no zone, or zones with no flow, use their own Setup figures.
+- `supabase/pump_and_flow_details.sql` adds `Flow measured` (measured vs paper figure), `Flow measured on` and `Fill minutes` (fill-and-flush) to each zone, plus `pump_settings` (one row: the EsyBox's comfortable min/max flow) and `pump_runs` (readings for zones run together: pump bar, flow, gauges, dipstick draw). The Zones tab shows and edits them (Pump card). The mixer takes `pairMax` from `pump_settings."Max flow L/min"` when it's set; `pump_runs` and `Fill minutes` aren't used in any maths yet.
+- Shared valves (Z9, Z12) are split by tape flow (length × lines × each tunnel's tape rating), not tape length alone, so GH1's measured 309 L/h per 100 m still counts.
+- The first figures were copied exactly from the mixer's settings, so the golden numbers didn't change. `tests/test_fertigation.py` checks the golden numbers both with and without zone flows.
+
 ## Fertigation tab — how it fits together
 
 - **Origin.** It started as a Claude artifact called "Fertigation Mixer" and was moved into this repo on 9 Dec 2026. That old artifact is no longer the source; edit `fertigation.html` here. Changes made in the artifact don't reach this app.
@@ -92,7 +103,7 @@ This repo is Taylor's irrigation controller app for Roseberry Growers, a certifi
 
 ## How the calculator works
 
-- **Flow per plot.**
+- **Flow per plot.** (Comes from the plot's irrigation zone when it has a flow; see *Flow figures*.)
   - Overhead plots use the measured `flow` at `flowBar`, scaled to the fertigation pressure by √(fertBar / flowBar) and by heads on ÷ heads measured. Each lateral has its own hand valve.
   - Drip plots: lines on × bed length × tape L/h per 100 m ÷ 6000. GH1 is measured at 309 L/h per 100 m; the others use the 340 tape rating.
 - **Dose area.**
@@ -188,7 +199,8 @@ Before building it:
   - C is 24 beds in the Planner and 16 in the mixer;
   - AB is 22 in the Planner and 12 + 12 in the mixer;
   - I is 12 in the Planner and 26 in the mixer.
-- GH2–GH5 flows are tape-rating estimates. Measure them, and confirm the drip lines per bed in each.
+- GH2–GH5 flows are tape-rating estimates. Measure them (enter the zone total on Zones → Edit), and confirm the drip lines per bed in each.
+- Overhead mm uses the Planner's zone area (width × length). For D that's 25.3 × 15 m (looks like the DXF's 23 beds) while the mixer uses 14 beds; confirm, then set `Watered area m2` if needed.
 - The Back Paddock's Planner block and true layout: 12 × 45 m, or the 5 × 60 m in the potato notes? It may need splitting into B and C if they have separate valves.
 - Whether I South still exists as an overhead zone.
 - Whether to add Molasses (and Copper Essentials) to the Planner's `spray_products`, so they appear on logged records.
