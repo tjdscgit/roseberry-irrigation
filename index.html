@@ -383,6 +383,8 @@ nav.tabs svg { width:22px; height:22px; }
       <div class="small">Zones running</div>
       <div class="chips" id="prZones"></div>
       <label class="field">Name it <input id="prLabel" maxlength="80" placeholder="e.g. E + H through the injector"></label>
+      <label class="field">Injector in the loop <select id="prInj"></select></label>
+      <label class="field">Mainline valve <select id="prMain"><option value="">Not noted</option><option value="shut">Fully shut</option><option value="part">Part-open</option><option value="open">Fully open</option></select></label>
       <div class="switchrow">Pump setting <span class="row" style="gap:6px"><input type="number" id="prBar" min="0.5" max="10" step="0.1" inputmode="decimal" aria-label="Pump bar"> bar</span></div>
       <div class="switchrow">Flow off the pump <span class="row" style="gap:6px"><input type="number" id="prFlow" min="0" step="0.1" inputmode="decimal" aria-label="Flow"> L/min</span></div>
       <div class="switchrow">In gauge <span class="row" style="gap:6px"><input type="number" id="prIn" min="0" step="1" inputmode="decimal" aria-label="In psi"> psi</span></div>
@@ -490,10 +492,12 @@ async function load() {
       .gte('"Observed at"', new Date(realNow() - 7 * 86400000).toISOString()).limit(2000),
   ]);
   // Pump-wide figures (supabase/pump_and_flow_details.sql). Until those tables exist, the Pump card hides.
-  const [pumpSet, pumpRuns] = await Promise.all([
+  const [pumpSet, pumpRuns, fert] = await Promise.all([
     sb.from("pump_settings").select("*").eq("id", "main").maybeSingle(),
     sb.from("pump_runs").select("*").order('"Created at"'),
+    sb.from("fertigation_settings").select("data").eq("id", "main").maybeSingle(),   // only for the injector list
   ]);
+  const fertData = fert.error ? null : fert.data?.data;
   for (const r of [zones, devices, commands, events, alerts, weather]) {
     if (r.error) {
       if (r.error.code === "PGRST301" || /JWT/i.test(r.error.message)) return showLogin();
@@ -505,6 +509,7 @@ async function load() {
   state = { zones: zones.data, devices: devices.data, commands: commands.data, events: events.data,
             alerts: alerts.data, weather: weather.data[0] || null, programs: programs.data || [],
             programsMissing, week: week.data || [], rain7: rainLastWeek(rainWeek.data || []), et7: etLastWeek(rainWeek.data || []),
+            injectors: (fertData?.injectors || []).map(x => x.name).filter(Boolean), activeInjector: fertData?.injector?.active || null,
             pump: pumpSet.error ? null : (pumpSet.data || {}), pumpRuns: pumpRuns.error ? null : (pumpRuns.data || []),
             wxDays: new Set((rainWeek.data || []).map(r => new Date(r["Observed at"]).toLocaleDateString("en-CA", { timeZone: FARM_TZ }))).size, loadedAt: realNow() };
   render();
@@ -1208,10 +1213,18 @@ function renderZones() {
 
 // ---- Pump (pump_settings, pump_runs)
 let prPicked = [];
+const MAINLINE = { shut: "mainline shut", part: "mainline part-open", open: "mainline open" };
+// Readings grouped by the injector they were taken on (the gauges and draw depend on it).
+function byInjector(runs) {
+  const groups = new Map();
+  for (const r of runs) { const k = r.Injector || "Injector not noted"; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); }
+  return [...groups.entries()];
+}
 function runText(r) {
   const zs = (r.Zones || []).map(shortZone).join(" + ");
   const bits = [r["Pump bar"] != null ? `${r["Pump bar"]} bar` : "", r["Flow L/min"] != null ? `${r["Flow L/min"]} L/min` : "",
     r["In psi"] != null || r["Out psi"] != null ? `in ${r["In psi"] ?? "?"} / out ${r["Out psi"] ?? "?"} psi` : "",
+    MAINLINE[r.Mainline] || "",
     r["Draw L/min"] == null ? "" : Number(r["Draw L/min"]) === 0 ? "didn't draw" : `draws ${r["Draw L/min"]} L/min`].filter(Boolean).join(" · ");
   return { title: r.Label || zs || "Reading", line: `${r.Label && zs ? zs + " · " : ""}${bits}${r["Measured on"] ? " · " + fmtDate(r["Measured on"]) : ""}` };
 }
@@ -1222,14 +1235,17 @@ function renderPump() {
   const range = p["Min flow L/min"] != null || p["Max flow L/min"] != null
     ? `Runs happily from ${p["Min flow L/min"] ?? "?"} to ${p["Max flow L/min"] ?? "?"} L/min` : "Comfortable range not entered yet";
   $("pumpBody").innerHTML = `<div><b>${esc(p.Pump || "Pump")}</b> · ${esc(range)}</div>`
-    + (runs.length ? runs.map(r => { const t = runText(r); return `<div><b>${esc(t.title)}</b><br><span class="muted">${esc(t.line)}</span></div>`; }).join("")
+    + (runs.length ? byInjector(runs).map(([inj, rs]) => `<div style="margin-top:6px;font-weight:600;color:var(--ink-2)">${esc(inj)}${inj === state.activeInjector ? ' <span class="pill" style="padding:2px 8px">in the loop now</span>' : ""}</div>`
+        + rs.map(r => { const t = runText(r); return `<div><b>${esc(t.title)}</b><br><span class="muted">${esc(t.line)}</span></div>`; }).join("")).join("")
       : `<div class="muted">No readings yet. Edit to add flows for the zones you run together.</div>`);
 }
 function drawPumpEditor() {
   const p = state.pump || {};
   $("puName").value = p.Pump || ""; $("puMin").value = p["Min flow L/min"] ?? ""; $("puMax").value = p["Max flow L/min"] ?? ""; $("puNotes").value = p.Notes || "";
+  $("prInj").innerHTML = [...new Set([...(state.injectors || []), ...(state.pumpRuns || []).map(r => r.Injector).filter(Boolean)])]
+    .map(n => `<option value="${esc(n)}" ${n === state.activeInjector ? "selected" : ""}>${esc(n)}</option>`).join("") + `<option value="">Not sure</option>`;
   $("puRuns").innerHTML = (state.pumpRuns || []).map(r => { const t = runText(r);
-    return `<div class="between small"><span><b>${esc(t.title)}</b><br><span class="muted">${esc(t.line)}</span>${r.Notes ? `<br><span class="muted">${esc(r.Notes)}</span>` : ""}</span><button class="plain" data-prdel="${esc(r.id)}" aria-label="Delete this reading">✕</button></div>`; }).join("")
+    return `<div class="between small"><span><b>${esc(t.title)}</b><br><span class="muted">${esc(r.Injector || "Injector not noted")} · ${esc(t.line)}</span>${r.Notes ? `<br><span class="muted">${esc(r.Notes)}</span>` : ""}</span><button class="plain" data-prdel="${esc(r.id)}" aria-label="Delete this reading">✕</button></div>`; }).join("")
     || `<span class="small muted">None yet.</span>`;
   drawPrZones();
 }
@@ -1515,7 +1531,7 @@ document.addEventListener("click", async e => {
   } else if (t.id === "prAdd") {
     const n = id => { const v = $(id).value.trim(); return v === "" ? null : Number(v); };
     const row = { Zones: prPicked, Label: $("prLabel").value.trim() || null, "Pump bar": n("prBar"), "Flow L/min": n("prFlow"),
-      "In psi": n("prIn"), "Out psi": n("prOut"), "Draw L/min": n("prDraw"), "Measured on": $("prDate").value || null, Notes: $("prNotes").value.trim() || null };
+      "In psi": n("prIn"), "Out psi": n("prOut"), "Draw L/min": n("prDraw"), Injector: $("prInj").value || null, Mainline: $("prMain").value || null, "Measured on": $("prDate").value || null, Notes: $("prNotes").value.trim() || null };
     if (!row.Zones.length) { alert("Tap the zones that were running."); return; }
     if (row["Flow L/min"] == null) { alert("Enter the flow off the pump."); return; }
     if (row["Pump bar"] != null && !(row["Pump bar"] > 0 && row["Pump bar"] <= 10)) { alert("Pump setting must be more than 0 and up to 10 bar."); return; }
@@ -1523,6 +1539,7 @@ document.addEventListener("click", async e => {
     const { error } = await sb.from("pump_runs").insert(row);
     t.disabled = false;
     if (error) { alert("Couldn't save: " + error.message); return; }
+    $("prMain").value = "";
     for (const id of ["prLabel", "prBar", "prFlow", "prIn", "prOut", "prDraw", "prDate", "prNotes"]) $(id).value = "";
     prPicked = []; await load(); drawPumpEditor();
   } else if (d.prdel) {

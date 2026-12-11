@@ -43,7 +43,8 @@ for zid, d in re.findall(r"\('([0-9a-f-]{36})', '(\d{4}-\d\d-\d\d)'\)", PUMPSQL)
     next(z for z in ZONES_FLOW if z['id'] == zid).update({'Flow measured': True, 'Flow measured on': d})
 PUMP = {'id': 'main', 'Pump': 'EsyBox', 'Min flow L/min': None, 'Max flow L/min': float(re.search(r"'EsyBox', (\d+)", PUMPSQL).group(1)), 'Notes': None}
 EH = {'id': 'r1', 'Zones': ['2c818364-ebd9-4f78-82e4-2a80416e55da', 'fde175f6-6edd-4b2d-92c1-3a6074786446'], 'Label': 'E + H through the injector',
-      'Pump bar': 4.8, 'Flow L/min': 57.3, 'In psi': 60, 'Out psi': 43, 'Draw L/min': 0, 'Measured on': None, 'Notes': None}
+      'Pump bar': 4.8, 'Flow L/min': 57.3, 'In psi': 60, 'Out psi': 43, 'Draw L/min': 0, 'Measured on': None, 'Notes': None,
+      'Injector': 'HR VENTURI-5 (20 mm)', 'Mainline': None}
 MOCK = open(os.path.join(ROOT, 'tests', 'mock_supabase.js')).read()
 srv = subprocess.Popen([sys.executable, '-m', 'http.server', '8765', '--bind', '127.0.0.1'], cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 time.sleep(1)
@@ -194,10 +195,16 @@ with sync_playwright() as pw:
     check('to 90 L/min' in pt and 'E + H through the injector' in pt and "didn't draw" in pt, 'Pump card shows the range and the E + H reading')
     pg.click('#pumpEdit'); pg.wait_for_timeout(200)
     pg.click(f'[data-przone="{D}"]'); pg.click(f'[data-przone="{H}"]')
+    check(pg.eval_on_selector('#prInj', 'e=>e.value') == seed['injector']['active'], 'new reading defaults to the injector in the loop')
+    pg.select_option('#prInj', [o for o in pg.eval_on_selector_all('#prInj option', 'os=>os.map(o=>o.value)') if o.startswith('Mazzei')][0])
+    pg.select_option('#prMain', 'part')
     pg.fill('#prLabel', 'D + H'); pg.fill('#prBar', '4.8'); pg.fill('#prFlow', '88'); pg.fill('#prDraw', '1.1')
     pg.click('#prAdd'); pg.wait_for_timeout(400)
     check('D + H' in pg.inner_text('#puRuns') and 'draws 1.1 L/min' in pg.inner_text('#puRuns'), 'a new pump reading saves and shows')
     pg.fill('#puMin', '20'); pg.click('#pumpSave'); pg.wait_for_timeout(400)
+    pk = pg.inner_text('#pumpCard'); print('  pump card after:', pk.replace('\n', ' | '))
+    check('Mazzei' in pk and 'mainline part-open' in pk and pk.index('HR VENTURI-5') < pk.index('E + H') < pk.index('Mazzei') < pk.index('D + H'), 'readings are grouped by injector, with the mainline setting')
+    check('in the loop now' in pk, 'the injector in the loop now is marked')
     check('from 20 to 90 L/min' in pg.inner_text('#pumpCard'), 'pump range saves')
     pg.screenshot(path=os.path.join(ROOT, 'tests', 'out_')+'irr_zones.png', full_page=True)
     pg.click(f'[data-zedit="{D}"]'); pg.wait_for_timeout(200)
