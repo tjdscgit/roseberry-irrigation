@@ -19,6 +19,9 @@ log = logging.getLogger("bridge.phones")
 
 PHONES_REFRESH = timedelta(minutes=2)    # how often to re-read the list of phones
 RESEND_EVERY = timedelta(minutes=10)     # re-send while something waters, in case one was missed
+RETRY_FIRST = timedelta(minutes=1)       # a phone that refused: wait this long, doubling each time,
+RETRY_MAX = timedelta(minutes=10)        # up to this, before trying it again
+STUCK_AFTER = timedelta(days=1)          # refusing this long: say so once, by alert
 
 
 def ms(t: datetime) -> int:
@@ -53,7 +56,8 @@ async def post_ntfy(endpoint: str, body: bytes) -> int:
 
 class PhoneCards:
     def __init__(self, store, *, pretend: frozenset[str] = frozenset(),
-                 send: Callable[[str, bytes], Awaitable[int]] = post_ntfy):
+                 send: Callable[[str, bytes], Awaitable[int]] = post_ntfy,
+                 on_stuck: Callable[[str, str], Awaitable[None]] | None = None):
         self.store = store
         self.pretend = pretend
         self.send = send
@@ -61,12 +65,19 @@ class PhoneCards:
         self._phones_at: datetime | None = None
         self.sent: dict[str, str] = {}            # endpoint -> last body sent
         self.sent_at: dict[str, datetime] = {}
+        self.on_stuck = on_stuck                  # (device name, why) -> tell Taylor once
+        self.retry_at: dict[str, datetime] = {}   # endpoint -> don't try before this
+        self.failing_since: dict[str, datetime] = {}
+        self.tries: dict[str, int] = {}           # endpoint -> refusals in a row
+        self.told: set[str] = set()               # endpoints already reported as stuck
+        self.device: dict[str, str] = {}          # endpoint -> phone model, for messages
 
     async def _refresh_phones(self, now: datetime) -> None:
         if self._phones_at and now - self._phones_at < PHONES_REFRESH:
             return
         rows = await self.store.phones()
         self.phones = {r["Token"]: r["Endpoint"] for r in rows if r.get("Endpoint")}
+        self.device = {r["Endpoint"]: r.get("Device") or "a phone" for r in rows if r.get("Endpoint")}
         self._phones_at = now
 
     async def sync(self, runs, now: datetime, offline: frozenset[str] = frozenset()) -> None:
@@ -79,14 +90,37 @@ class PhoneCards:
             fresh = endpoint in self.sent_at and now - self.sent_at[endpoint] < RESEND_EVERY
             if same and (fresh or not cards):
                 continue
+            if endpoint in self.retry_at and now < self.retry_at[endpoint]:
+                continue
             try:
                 status = await self.send(endpoint, body.encode())
             except Exception as e:  # noqa: BLE001 - a phone problem must never upset the bridge
-                log.warning("couldn't reach a phone: %r", e)
+                await self._failed(endpoint, now, f"couldn't reach it ({e!r})")
                 continue
             if status >= 400:
-                log.warning("phone push answered HTTP %s", status)
+                await self._failed(endpoint, now, f"its push service answered HTTP {status}")
                 continue
+            self.retry_at.pop(endpoint, None)
+            self.failing_since.pop(endpoint, None)
+            self.tries.pop(endpoint, None)
+            self.told.discard(endpoint)
             self.sent[endpoint] = body
             self.sent_at[endpoint] = now
             log.info("phone cards sent: %s", ", ".join(c["title"] for c in cards) or "nothing watering")
+
+    async def _failed(self, endpoint: str, now: datetime, why: str) -> None:
+        """A phone refused: wait before trying it again, and say so once if it goes on a day."""
+        first = endpoint not in self.failing_since
+        since = self.failing_since.setdefault(endpoint, now)
+        self.tries[endpoint] = self.tries.get(endpoint, 0) + 1
+        self.retry_at[endpoint] = now + min(RETRY_FIRST * 2 ** min(self.tries[endpoint] - 1, 4), RETRY_MAX)
+        name = self.device.get(endpoint, "a phone")
+        if first:
+            log.warning("%s didn't take its zone cards: %s; trying it less often until it does",
+                        name, why)
+        if now - since >= STUCK_AFTER and endpoint not in self.told and self.on_stuck:
+            self.told.add(endpoint)
+            try:
+                await self.on_stuck(name, why)
+            except Exception as e:  # noqa: BLE001
+                log.warning("couldn't send the stuck-phone alert: %r", e)

@@ -137,7 +137,13 @@ class Bridge:
         # Always there for "quick water"; programs only start by themselves when switched on.
         self.scheduler = Scheduler(self, cfg.programs.data_dir, auto=cfg.programs.enabled)
         # Live "watering now" cards on phones with the Android app.
-        self.phone_cards = PhoneCards(store, pretend=pretend)
+        self.phone_cards = PhoneCards(store, pretend=pretend, on_stuck=self._phone_stuck)
+
+    async def _phone_stuck(self, name: str, why: str) -> None:
+        await self.alerts.notice(
+            "phone_cards_stuck", f"{name} isn't getting zone cards",
+            f"For a day now ({why}). Open the Roseberry Irrigation app on it, and check the ntfy "
+            f"app is installed. If it's an old phone, it can be removed from the phone list.")
 
     async def update_phones(self) -> None:
         offline = frozenset(n for n in self.controllers if not self.online.get(n))
