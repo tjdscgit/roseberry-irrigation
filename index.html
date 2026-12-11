@@ -1201,7 +1201,7 @@ function renderZones() {
     return `<div class="zonecard ${w ? "watering" : ""}">
       <div class="between"><div style="display:flex;flex-direction:column;min-width:0"><span><b>${esc(z.Name)}</b>${z["Ignore rain"] ? ' <span class="pill" style="padding:2px 8px">under cover</span>' : ""}</span>
         <span class="small muted">${sub}</span></div>
-        <div class="row" style="gap:6px;flex-wrap:nowrap">${right}${w ? "" : `<button class="plain" data-zedit="${esc(z.id)}" aria-label="Edit ${esc(z.Name)}">Edit</button>`}</div></div>
+        <div class="row" style="gap:6px;flex-wrap:nowrap">${right}<button class="plain" data-zedit="${esc(z.id)}" aria-label="Edit ${esc(z.Name)}">Edit</button></div></div>
       ${open ? `<div class="small status-${esc(open.Status)}">${esc(describeCommand(open))}</div>` : ""}
       ${flowLine(z)}
       ${waterRow}

@@ -244,6 +244,25 @@ with sync_playwright() as pw:
     check(not errs, f'no page errors on the irrigation side ({errs[:3]})')
     c.close()
 
+    # 8b. A zone can be edited while it's watering, and saving doesn't stop it
+    now = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
+    dev = {'id': 'rainbird', 'Kind': 'Rain Bird', 'Online': True, 'Watering': True, 'Active zone': D, 'Remaining s': 1500, 'Updated at': now, 'Raw': {}}
+    c = ctx(b, 390, 844, zones=ZONES_FLOW, tables={'device_status': [dev], 'pump_settings': [PUMP]}); pg = c.new_page(); errs = []
+    pg.on('pageerror', lambda e: errs.append(str(e)))
+    pg.goto(BASE + '/index.html'); pg.wait_for_selector('#plan')
+    pg.click('nav.tabs button[data-tab="zones"]'); pg.wait_for_timeout(300)
+    card = pg.locator('.zonecard.watering')
+    check(card.count() == 1 and 'Watering' in card.inner_text(), 'D shows as watering on the Zones tab')
+    check(card.locator(f'[data-zedit="{D}"]').count() == 1 and card.locator(f'[data-stop="{D}"]').count() == 1, 'a watering zone shows Edit next to Stop')
+    pg.screenshot(path=os.path.join(ROOT, 'tests', 'out_')+'irr_zone_watering.png')
+    card.locator(f'[data-zedit="{D}"]').click(); pg.wait_for_timeout(200)
+    pg.fill('#zNotes', 'edited mid-run'); pg.click('#zSave'); pg.wait_for_timeout(400)
+    zd = pg.evaluate(f"()=>window.__MOCK.zones.find(z=>z.id==='{D}')")
+    check(zd.get('Notes') == 'edited mid-run', 'saving a watering zone writes the change')
+    check(pg.locator('.zonecard.watering').count() == 1 and not pg.evaluate("()=>(window.top.__TABLES.irrigation_commands||[]).length"), 'saving sends no stop or start: D keeps watering')
+    check(not errs, f'no page errors editing a watering zone ({errs[:3]})')
+    c.close()
+
     # 6. Not signed in
     c = ctx(b, nosession=True); pg = c.new_page(); pg.goto(BASE + '/fertigation.html'); pg.wait_for_selector('h2')
     check('Sign in first' in pg.inner_text('h2'), 'signed out: asks to sign in on the irrigation app')
