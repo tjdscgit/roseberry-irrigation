@@ -44,7 +44,7 @@ for zid, d in re.findall(r"\('([0-9a-f-]{36})', '(\d{4}-\d\d-\d\d)'\)", PUMPSQL)
 PUMP = {'id': 'main', 'Pump': 'EsyBox', 'Min flow L/min': None, 'Max flow L/min': float(re.search(r"'EsyBox', (\d+)", PUMPSQL).group(1)), 'Notes': None}
 EH = {'id': 'r1', 'Zones': ['2c818364-ebd9-4f78-82e4-2a80416e55da', 'fde175f6-6edd-4b2d-92c1-3a6074786446'], 'Label': 'E + H through the injector',
       'Pump bar': 4.8, 'Flow L/min': 57.3, 'In psi': 60, 'Out psi': 43, 'Draw L/min': 0, 'Measured on': None, 'Notes': None,
-      'Injector': 'HR VENTURI-5 (20 mm)', 'Mainline': None}
+      'Injector': 'HR VENTURI-5 (20 mm)', 'Mainline': None, 'Plots': ['E', 'H']}
 MOCK = open(os.path.join(ROOT, 'tests', 'mock_supabase.js')).read()
 srv = subprocess.Popen([sys.executable, '-m', 'http.server', '8765', '--bind', '127.0.0.1'], cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 time.sleep(1)
@@ -169,6 +169,28 @@ with sync_playwright() as pw:
     check(pg.evaluate("()=>window.__FERT.S.injector.pairMax") == 80, 'the mixer takes its pump limit from the pump table')
     c.close()
 
+    # 9. Shed readings feed the mixer: E + H didn't draw on the HR VENTURI-5, so auto-pairing splits them
+    RD = [dict(EH, **{'Draw L/min': 0}), {'id': 'r2', 'Plots': ['GH1'], 'Injector': seed['injector']['active'], 'Draw L/min': 1.2, 'In psi': 60, 'Out psi': 45, 'Mainline': 'shut', 'Measured on': '2026-12-03'}]
+    c = ctx(b, zones=ZONES_FLOW, tables={'pump_settings': [PUMP], 'pump_runs': RD}); pg = c.new_page(); errs = []
+    pg.on('pageerror', lambda e: errs.append(str(e)))
+    pg.goto(BASE + '/fertigation.html'); pg.wait_for_selector('h1')
+    pg.evaluate(f"()=>localStorage.setItem('fert-sel',{json.dumps(json.dumps(fsel))})"); pg.reload(); pg.wait_for_selector('h1')
+    rp = json.loads(pg.evaluate(PLAN_SUMMARY)); print('  field with readings', rp)
+    check([r['a'] for r in rp['runs']] == [['D'], ['E'], ['H']], 'a pair that didn\'t draw is no longer suggested (E and H run separately)')
+    esel = json.loads(json.dumps(fsel)); esel['auto'] = False
+    for k in esel['areas']: esel['areas'][k].update(on=k in ('E', 'H'), run=1 if k in ('E', 'H') else 0)
+    pg.evaluate(f"()=>localStorage.setItem('fert-sel',{json.dumps(json.dumps(esel))})"); pg.reload(); pg.wait_for_selector('h1')
+    rt = pg.inner_text('#results'); print('  E+H card:', rt[:300].replace('\n', ' | '))
+    check("Didn't draw when you ran it" in rt and "Won't run" in rt, 'E + H by hand shows it didn\'t draw last time')
+    pg.click('details.rec summary'); pg.fill('[data-rec="in"]', '62'); pg.fill('[data-rec="out"]', '40'); pg.fill('[data-rec="jl"]', '1'); pg.fill('[data-rec="js"]', '60')
+    pg.select_option('[data-rec="main"]', 'shut'); pg.click('[data-recsave]'); pg.wait_for_timeout(400)
+    nr = pg.evaluate("()=>window.top.__TABLES.pump_runs.at(-1)")
+    check(nr['Plots'] == ['E', 'H'] and nr['Draw L/min'] == 1 and nr['Injector'] == seed['injector']['active'] and nr['Pump bar'] == 4.8, 'recording a run from the run sheet saves the reading')
+    rt = pg.inner_text('#results')
+    check('Drew 1 L/min when you ran it' in rt and 'About 40 psi (what worked' in rt and 'Fully shut, as when it drew' in rt, 'the new reading is used straight away: draw, out gauge and mainline')
+    check(not errs, f'no page errors with readings ({errs[:3]})')
+    c.close()
+
     # 8. Irrigation side: litres and mm per cycle from the same figures
     D = '46d6d00d-e1a6-437f-8646-bdda473fa236'; H = 'fde175f6-6edd-4b2d-92c1-3a6074786446'
     prog = {'id': 'p1', 'Name': 'Morning field', 'Enabled': True, 'Days': ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'],
@@ -194,13 +216,14 @@ with sync_playwright() as pw:
     pt = pg.inner_text('#pumpCard'); print('  pump card:', pt.replace('\n', ' | '))
     check('to 90 L/min' in pt and 'E + H through the injector' in pt and "didn't draw" in pt, 'Pump card shows the range and the E + H reading')
     pg.click('#pumpEdit'); pg.wait_for_timeout(200)
-    pg.click(f'[data-przone="{D}"]'); pg.click(f'[data-przone="{H}"]')
+    pg.click('[data-przone="D"]'); pg.click('[data-przone="H"]')
     check(pg.eval_on_selector('#prInj', 'e=>e.value') == seed['injector']['active'], 'new reading defaults to the injector in the loop')
     pg.select_option('#prInj', [o for o in pg.eval_on_selector_all('#prInj option', 'os=>os.map(o=>o.value)') if o.startswith('Mazzei')][0])
     pg.select_option('#prMain', 'part')
-    pg.fill('#prLabel', 'D + H'); pg.fill('#prBar', '4.8'); pg.fill('#prFlow', '88'); pg.fill('#prDraw', '1.1')
+    pg.fill('#prLabel', 'D + H'); pg.fill('#prBar', '4.8'); pg.fill('#prFlow', '88'); pg.fill('#prJarL', '1'); pg.fill('#prJarS', '55'); pg.dispatch_event('#prJarS', 'input')
+    check(pg.input_value('#prDraw') == '1.09', 'jar test works out the draw (1 L in 55 s = 1.09 L/min)')
     pg.click('#prAdd'); pg.wait_for_timeout(400)
-    check('D + H' in pg.inner_text('#puRuns') and 'draws 1.1 L/min' in pg.inner_text('#puRuns'), 'a new pump reading saves and shows')
+    check('D + H' in pg.inner_text('#puRuns') and 'draws 1.09 L/min (1 L in 55 s)' in pg.inner_text('#puRuns'), 'a new pump reading saves and shows')
     pg.fill('#puMin', '20'); pg.click('#pumpSave'); pg.wait_for_timeout(400)
     pk = pg.inner_text('#pumpCard'); print('  pump card after:', pk.replace('\n', ' | '))
     check('Mazzei' in pk and 'mainline part-open' in pk and pk.index('HR VENTURI-5') < pk.index('E + H') < pk.index('Mazzei') < pk.index('D + H'), 'readings are grouped by injector, with the mainline setting')
@@ -216,6 +239,8 @@ with sync_playwright() as pw:
     check(zd['Flow L/min'] == 50 and zd['Flow bar'] == 3.6 and zd['Flow heads'] == 9 and zd['Fill minutes'] == 3 and zd['Flow measured'] is True, 'saving the zone writes the shared flow figures')
     check('fills in 3 min' in pg.inner_text('#zones'), 'fill-and-flush time shows on the zone card')
     pg.screenshot(path=os.path.join(ROOT, 'tests', 'out_')+'irr_zones_after.png', full_page=True)
+    nr = pg.evaluate("()=>window.top.__TABLES.pump_runs.at(-1)")
+    check(nr['Plots'] == ['D', 'H'] and sorted(nr['Zones']) == sorted([D, H]) and nr['Jar s'] == 55, 'a reading saves its plots, zones and jar test')
     check(not errs, f'no page errors on the irrigation side ({errs[:3]})')
     c.close()
 
