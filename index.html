@@ -95,6 +95,9 @@ header.top { padding:20px 0 4px; }
 .tile .v { font-size:20px; font-weight:700; }
 
 .zonecard { background:var(--card); border-radius:14px; padding:12px 14px; display:flex; flex-direction:column; gap:8px; }
+.seg { display:flex; gap:4px; background:var(--card); border-radius:12px; padding:4px; margin:4px 0 12px; position:sticky; top:0; z-index:3; }
+.seg button { flex:1; min-height:38px; padding:0 6px; border-radius:9px; background:transparent; color:var(--ink-2); font-size:13px; font-weight:600; white-space:nowrap; }
+.seg button.on { background:var(--ink); color:var(--ground); }
 .chips { display:flex; gap:8px; flex-wrap:wrap; margin:4px 0 12px; }
 .chips button { min-height:36px; padding:0 12px; border-radius:999px; background:var(--card); color:var(--ink); font-size:13px; font-weight:500; }
 .chips button.on { background:var(--ink); color:var(--ground); font-weight:600; }
@@ -362,7 +365,9 @@ nav.tabs svg { width:22px; height:22px; }
 
   <!-- ============================================================ Zones -->
   <div id="tab-zones" class="wrap hidden">
-    <header class="top"><h1>Zones</h1><span class="small muted">Water over the last 7 days: rain + irrigation</span></header>
+    <header class="top"><h1>Zones</h1><span class="small muted" id="zSubNote">Water over the last 7 days: rain + irrigation</span></header>
+    <div class="seg" id="zSub" role="tablist"></div>
+    <div id="zsub-zones">
     <div class="chips" id="zoneChips"></div>
     <div id="zones" class="stack" style="gap:8px"></div>
     <div class="legend small"><span><i style="background:var(--rain)"></i>Rain</span><span><i style="background:var(--blue)"></i>Irrigation</span><span class="muted" id="fullBar">Full bar = 25 mm</span></div>
@@ -379,9 +384,16 @@ nav.tabs svg { width:22px; height:22px; }
         <p class="muted" id="howNow"></p>
       </div>
     </details>
+    </div>
+    <div id="zsub-hand">
     <section class="card stack hidden" style="gap:8px" id="handCard"><h2>Plots on hand valves</h2><span class="small muted">Blocks with no controller zone (opened by hand). Their beds, laterals and flow are set here.</span><div id="handBody" class="stack small" style="gap:6px"></div><div class="row"><button class="plain" data-xnew="overhead">+ Overhead block</button><button class="plain" data-xnew="drip">+ Drip tunnel</button></div></section>
+    </div>
+    <div id="zsub-pump">
     <section class="card stack hidden" style="gap:8px" id="pumpCard"><div class="between"><h2>Pump</h2><button class="plain" id="pumpEdit">Edit</button></div><div id="pumpBody" class="stack small" style="gap:6px"></div></section>
+    </div>
+    <div id="zsub-runs">
     <section class="card stack" style="gap:8px"><h2>Recent runs</h2><div id="zoneRecent" class="stack" style="gap:8px"></div></section>
+    </div>
   </div>
 
   <!-- ============================================================ Pump editor -->
@@ -1139,6 +1151,15 @@ function zoneKind(z) {
 const ZONE_FILTERS = ["All", "Field", "Greenhouses", "Nursery"];
 const FULL_BAR_MM = 25;   // used only until there's evaporation to compare against
 let zoneFilter = "All";
+let zSub = "zones";   // which part of the Zones page is showing: zones, hand, pump, runs
+const ZSUB_NOTE = { zones: "Water over the last 7 days: rain + irrigation", hand: "Plots with no controller zone", pump: "The pump, injectors and shed readings", runs: "The last 10 runs" };
+function renderZSub() {
+  const subs = [["zones", "Zones"], ...(state.fert ? [["hand", "Hand valves"]] : []), ...(state.pump != null && state.pumpRuns != null ? [["pump", "Pump"]] : []), ["runs", "Recent runs"]];
+  if (!subs.some(([k]) => k === zSub)) zSub = "zones";
+  $("zSub").innerHTML = subs.map(([k, t]) => `<button type="button" role="tab" data-zsub="${k}" class="${k === zSub ? "on" : ""}" aria-selected="${k === zSub}">${t}</button>`).join("");
+  for (const k of ["zones", "hand", "pump", "runs"]) $("zsub-" + k).classList.toggle("hidden", k !== zSub);
+  $("zSubNote").textContent = ZSUB_NOTE[zSub];
+}
 let waterOpen = null;   // zone whose "Water…" row is open
 
 // ---------------------------------------------------------------- quick water
@@ -1256,6 +1277,7 @@ function renderZones() {
 
   renderPump();
   renderHand();
+  renderZSub();
   $("zoneRecent").innerHTML = state.events.slice(0, 10).map(e => `<div class="runrow">
       <span>${esc(shortZone(e.Zone))} · ${e.Minutes} min</span>
       <span class="muted">${e["Started at"] ? fmtTime(e["Started at"]) : ""}${e.By ? " · " + esc(String(e.By).replace(/^program: /, "").replace(/ \(\d+\/\d+\)$/, "")) : e.Source === "bridge-observed" ? " · controller" : ""}</span></div>`).join("")
@@ -1751,6 +1773,8 @@ document.addEventListener("click", async e => {
     const steps = quickSteps(), why = checkQuick(steps);
     if (why) { alert(why); return; }
     openEditor({ ...blankProgram(), Steps: steps });
+  } else if (d.zsub) {
+    zSub = d.zsub; renderZSub(); window.scrollTo(0, 0);
   } else if (d.zfilter) {
     zoneFilter = d.zfilter; renderZones();
   } else if (d.wateropen) {
