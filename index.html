@@ -10,6 +10,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&display=swap">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="plots.js"></script>
 <!--
   Roseberry irrigation app. Talks only to Supabase (the planner's database), never to the
   devices: it shows what the bridge on the shed PC reports, asks for runs by adding rows to
@@ -299,6 +300,7 @@ nav.tabs svg { width:22px; height:22px; }
       <span class="small muted">One set of figures for this zone. Watering amounts on Today, Programs and Zones, the Fertigation tab and the run records on the shed PC all use it. Measure with the hand valves set the way you normally water.</span>
       <div class="switchrow">Flow (whole zone) <span class="row" style="gap:6px"><input type="number" id="zFlowLpm" min="0" max="500" step="0.1" inputmode="decimal" placeholder="unknown" aria-label="Flow litres per minute"> L/min</span></div>
       <div class="switchrow">…measured with the pump at <span class="row" style="gap:6px"><input type="number" id="zFlowBar" min="0.5" max="10" step="0.1" inputmode="decimal" aria-label="Pump bar when measured"> bar</span></div>
+      <div class="switchrow hidden" id="zHeadsNormalRow"><span><b>Measured with the normal laterals on</b><br><span class="small muted" id="zHeadsNormalTxt"></span></span><input type="checkbox" id="zHeadsNormal" aria-label="Measured with the normal laterals on"></div>
       <div class="switchrow" id="zHeadsRow"><span>Heads running when measured<br><span class="small muted">Leave blank if all were on</span></span><span class="row" style="gap:6px"><input type="number" id="zFlowHeads" min="1" max="200" step="1" inputmode="numeric" aria-label="Heads running when measured"> heads</span></div>
       <div class="switchrow"><span>Pump setting for normal watering</span><span class="row" style="gap:6px"><input type="number" id="zPumpBar" min="0.5" max="10" step="0.1" inputmode="decimal" placeholder="3.6" aria-label="Pump bar for normal watering"> bar</span></div>
       <div class="switchrow"><span>Area it waters<br><span class="small muted" id="zAreaHint"></span></span><span class="row" style="gap:6px"><input type="number" id="zArea" min="1" step="1" inputmode="decimal" aria-label="Watered area square metres"> m²</span></div>
@@ -308,11 +310,31 @@ nav.tabs svg { width:22px; height:22px; }
       <label class="field">Where the figure came from <input id="zFlowSrc" maxlength="300" placeholder="e.g. Measured 1 Dec with the meter"></label>
       <div class="small" id="zFlowSum" style="font-weight:600"></div>
     </section>
+    <section class="card stack hidden" id="zPlotsCard">
+      <h2>What it waters</h2>
+      <span class="small muted">The plots on this zone: beds, laterals, tape and the Planner block. This is the only place to change them. The Fertigation tab and the watering amounts both use these.</span>
+      <div id="zPlots" class="stack"></div>
+      <div class="row"><button type="button" data-xadd="overhead">+ Overhead block</button><button type="button" data-xadd="drip">+ Drip tunnel</button></div>
+    </section>
     <div class="banner warn hidden" id="zFlowMissing">The flow figures need a small database update before they can be saved here. Ask Claude to apply it.</div>
     <section class="card stack">
       <h2>Wiring</h2>
       <span class="small" id="zWire"></span>
       <span class="small muted">Which valve a zone opens is set on the shed PC side only, so a slip on the phone can never point a zone at the wrong valve.</span>
+    </section>
+    <div style="height:20px"></div>
+  </div>
+
+  <!-- ============================================================ Hand-valve plot editor -->
+  <div id="tab-xedit" class="wrap hidden">
+    <header class="top between">
+      <button class="plain" id="xBack">Back</button>
+      <h2>Edit plot</h2>
+      <button class="primary" id="xSave">Save</button>
+    </header>
+    <section class="card stack">
+      <span class="small muted">A plot with no Rain Bird or LinkTap zone, opened by hand. Its flow lives here because there's no zone to hold it.</span>
+      <div id="xPlot" class="stack"></div>
     </section>
     <div style="height:20px"></div>
   </div>
@@ -357,6 +379,7 @@ nav.tabs svg { width:22px; height:22px; }
         <p class="muted" id="howNow"></p>
       </div>
     </details>
+    <section class="card stack hidden" style="gap:8px" id="handCard"><h2>Plots on hand valves</h2><span class="small muted">Blocks with no controller zone (opened by hand). Their beds, laterals and flow are set here.</span><div id="handBody" class="stack small" style="gap:6px"></div><div class="row"><button class="plain" data-xnew="overhead">+ Overhead block</button><button class="plain" data-xnew="drip">+ Drip tunnel</button></div></section>
     <section class="card stack hidden" style="gap:8px" id="pumpCard"><div class="between"><h2>Pump</h2><button class="plain" id="pumpEdit">Edit</button></div><div id="pumpBody" class="stack small" style="gap:6px"></div></section>
     <section class="card stack" style="gap:8px"><h2>Recent runs</h2><div id="zoneRecent" class="stack" style="gap:8px"></div></section>
   </div>
@@ -374,6 +397,18 @@ nav.tabs svg { width:22px; height:22px; }
       <div class="switchrow">Lowest flow it runs happily at <span class="row" style="gap:6px"><input type="number" id="puMin" min="0" step="1" inputmode="decimal" placeholder="unknown" aria-label="Lowest flow"> L/min</span></div>
       <div class="switchrow">Highest flow it holds pressure for <span class="row" style="gap:6px"><input type="number" id="puMax" min="1" step="1" inputmode="decimal" placeholder="unknown" aria-label="Highest flow"> L/min</span></div>
       <label class="field">Notes <textarea id="puNotes" rows="2" maxlength="500"></textarea></label>
+    </section>
+    <section class="card stack hidden" id="puInjCard">
+      <h2>Injectors</h2>
+      <span class="small muted">The venturis you have. Tick the one in the loop now: the Fertigation tab works out the draw and gauges for it, and new readings are filed under it.</span>
+      <div id="puInj" class="stack" style="gap:10px"></div>
+      <button type="button" data-injadd="1">+ Injector</button>
+    </section>
+    <section class="card stack hidden" id="puNozCard">
+      <h2>Nozzles and tape</h2>
+      <span class="small muted">The list you pick from on each plot (Zones → Edit). For tape, the rating sets how a shared zone's flow splits between tunnels.</span>
+      <div id="puNoz" class="stack" style="gap:10px"></div>
+      <button type="button" data-nozadd="1">+ Nozzle or tape</button>
     </section>
     <section class="card stack">
       <h2>Readings</h2>
@@ -459,6 +494,7 @@ function farmToday() {
 let state = { zones: [], devices: [], commands: [], events: [], alerts: [], weather: null, programs: [], programsMissing: false };
 const typedMinutes = {};
 let tab = "today";
+let fertChanged = false;   // the mixer's settings were changed from the Zones tab since the mixer loaded
 let editing = null;   // program being edited (a copy), or null
 
 // ---------------------------------------------------------------- data
@@ -496,7 +532,7 @@ async function load() {
   const [pumpSet, pumpRuns, fert] = await Promise.all([
     sb.from("pump_settings").select("*").eq("id", "main").maybeSingle(),
     sb.from("pump_runs").select("*").order('"Created at"'),
-    sb.from("fertigation_settings").select("data").eq("id", "main").maybeSingle(),   // only for the injector list
+    sb.from("fertigation_settings").select("data,updated_at").eq("id", "main").maybeSingle(),   // plots, injectors and nozzles (edited on the Zones tab)
   ]);
   const fertData = fert.error ? null : fert.data?.data;
   for (const r of [zones, devices, commands, events, alerts, weather]) {
@@ -510,7 +546,7 @@ async function load() {
   state = { zones: zones.data, devices: devices.data, commands: commands.data, events: events.data,
             alerts: alerts.data, weather: weather.data[0] || null, programs: programs.data || [],
             programsMissing, week: week.data || [], rain7: rainLastWeek(rainWeek.data || []), et7: etLastWeek(rainWeek.data || []),
-            areas: (fertData?.areas || []).map(a => ({ id: a.id, name: a.name, zoneId: a.zoneId || null })),
+            areas: fertData?.areas || [], fert: fertData ? { data: fertData, at: fert.data.updated_at } : null,
             injectors: (fertData?.injectors || []).map(x => x.name).filter(Boolean), activeInjector: fertData?.injector?.active || null,
             pump: pumpSet.error ? null : (pumpSet.data || {}), pumpRuns: pumpRuns.error ? null : (pumpRuns.data || []),
             wxDays: new Set((rainWeek.data || []).map(r => new Date(r["Observed at"]).toLocaleDateString("en-CA", { timeZone: FARM_TZ }))).size, loadedAt: realNow() };
@@ -640,9 +676,14 @@ function startedBy(zone, w) {
 // ---------------------------------------------------------------- render
 
 function render() {
-  for (const t of ["today", "programs", "edit", "zedit", "pedit", "zones", "quick", "health", "fert"]) $("tab-" + t).classList.toggle("hidden", t !== tab);
-  if (tab === "fert" && !$("fertFrame").getAttribute("src")) $("fertFrame").setAttribute("src", "fertigation.html");   // load the mixer the first time only
-  for (const b of document.querySelectorAll("nav.tabs button")) b.classList.toggle("on", b.dataset.tab === (tab === "edit" ? "programs" : tab === "zedit" || tab === "pedit" ? "zones" : tab === "quick" ? "today" : tab));
+  for (const t of ["today", "programs", "edit", "zedit", "pedit", "xedit", "zones", "quick", "health", "fert"]) $("tab-" + t).classList.toggle("hidden", t !== tab);
+  if (tab === "fert" && !$("fertFrame").getAttribute("src")) { $("fertFrame").setAttribute("src", "fertigation.html"); fertChanged = false; }   // load the mixer the first time only
+  else if (tab === "fert" && fertChanged) {   // plots, injectors or nozzles changed on the Zones tab: reload the mixer so it shows them
+    const w = $("fertFrame").contentWindow;
+    let busy = false; try { busy = !!w.__fertDirty?.(); } catch {}
+    if (!busy) { fertChanged = false; try { w.location.reload(); } catch {} }
+  }
+  for (const b of document.querySelectorAll("nav.tabs button")) b.classList.toggle("on", b.dataset.tab === (tab === "edit" ? "programs" : tab === "zedit" || tab === "pedit" || tab === "xedit" ? "zones" : tab === "quick" ? "today" : tab));
   renderToday();
   renderPrograms();
   if (document.activeElement?.id?.startsWith("min-")) zonesStale = true; else renderZones();
@@ -931,6 +972,9 @@ function checkProgram(p) {
 }
 
 document.addEventListener("input", e => {
+  if ((zEditing || xEditing) && plotInput(e)) { if (e.target.dataset.pf?.endsWith("|zoneId")) drawPlots(); return; }
+  if (e.target.dataset.inj || e.target.dataset.noz) { pumpPartsInput(e); return; }
+  if (zEditing && e.target.id === "zHeadsNormal") { zFlowSummary(); return; }
   const d = e.target.dataset;
   if (e.target.id?.startsWith("min-")) {
     const id = e.target.id.slice(4); typedMinutes[id] = e.target.value;
@@ -951,7 +995,7 @@ document.addEventListener("input", e => {
     const l = Number($("prJarL").value), sec = Number($("prJarS").value);
     if (l > 0 && sec > 0) $("prDraw").value = Math.round(l / (sec / 60) * 100) / 100;
   }
-  if (zEditing && /^z(FlowLpm|FlowBar|FlowHeads|PumpBar|Area)$/.test(e.target.id)) zFlowSummary();
+  if (zEditing && /^z(FlowLpm|FlowBar|FlowHeads|PumpBar|Area|HeadsNormal)$/.test(e.target.id)) zFlowSummary();
   if (!editing) return;
   if (d.time != null) editing["Start times"][+d.time] = e.target.value;
   if (d.stepmin != null) {
@@ -1211,6 +1255,7 @@ function renderZones() {
   }).join("") || `<p class="muted">No zones here.</p>`;
 
   renderPump();
+  renderHand();
   $("zoneRecent").innerHTML = state.events.slice(0, 10).map(e => `<div class="runrow">
       <span>${esc(shortZone(e.Zone))} · ${e.Minutes} min</span>
       <span class="muted">${e["Started at"] ? fmtTime(e["Started at"]) : ""}${e.By ? " · " + esc(String(e.By).replace(/^program: /, "").replace(/ \(\d+\/\d+\)$/, "")) : e.Source === "bridge-observed" ? " · controller" : ""}</span></div>`).join("")
@@ -1240,7 +1285,9 @@ function renderPump() {
   if (p == null || runs == null) return;
   const range = p["Min flow L/min"] != null || p["Max flow L/min"] != null
     ? `Runs happily from ${p["Min flow L/min"] ?? "?"} to ${p["Max flow L/min"] ?? "?"} L/min` : "Comfortable range not entered yet";
+  const injs = state.fert?.data?.injectors || [];
   $("pumpBody").innerHTML = `<div><b>${esc(p.Pump || "Pump")}</b> · ${esc(range)}</div>`
+    + (injs.length ? `<div>Injectors: ${injs.map(x => esc(x.name) + (x.name === state.activeInjector ? " <b>(in the loop)</b>" : "")).join(" · ")}</div>` : "")
     + (runs.length ? byInjector(runs).map(([inj, rs]) => `<div style="margin-top:6px;font-weight:600;color:var(--ink-2)">${esc(inj)}${inj === state.activeInjector ? ' <span class="pill" style="padding:2px 8px">in the loop now</span>' : ""}</div>`
         + rs.map(r => { const t = runText(r); return `<div><b>${esc(t.title)}</b><br><span class="muted">${esc(t.line)}</span></div>`; }).join("")).join("")
       : `<div class="muted">No readings yet. Edit to add flows for the zones you run together.</div>`);
@@ -1262,12 +1309,18 @@ function drawPrZones() {
 }
 
 // Zone editor: the flow fields as a row for irrigation_zones.
+// When the zone has plots, the area is worked out from their beds, and "heads running when measured"
+// can be the laterals normally on, so neither has to be typed twice.
 function readFlowFields() {
   const n = id => { const v = $(id).value.trim(); return v === "" ? null : Number(v); };
-  return { "Flow L/min": n("zFlowLpm"), "Flow bar": n("zFlowBar"), "Flow heads": n("zFlowHeads"),
+  const f = { "Flow L/min": n("zFlowLpm"), "Flow bar": n("zFlowBar"), "Flow heads": n("zFlowHeads"),
            "Pump bar": n("zPumpBar"), "Watered area m2": n("zArea"), "Flow source": $("zFlowSrc").value.trim() || null,
            ...($("zMeasRow").classList.contains("hidden") ? {} : {
              "Flow measured": $("zMeasured").checked, "Flow measured on": $("zMeasuredOn").value || null, "Fill minutes": n("zFill") }) };
+  const mine = zonePlotsNow();
+  if (mine.length) f["Watered area m2"] = r1(mine.reduce((t, a) => t + RP.area(a), 0)) || null;
+  if (!$("zHeadsNormalRow").classList.contains("hidden") && $("zHeadsNormal").checked) f["Flow heads"] = zoneHeadsOn() || null;
+  return f;
 }
 function checkFlowFields(f) {
   if (f["Flow L/min"] != null && !(f["Flow L/min"] >= 0 && f["Flow L/min"] <= 500)) return "Flow must be 0 to 500 L/min.";
@@ -1282,10 +1335,222 @@ function checkFlowFields(f) {
 function zFlowSummary() {
   const z = state.zones.find(z => z.id === zEditing);
   if (!z) return;
+  zHeadsAndArea();
   const tryZ = { ...z, ...readFlowFields() }, f = zoneFlow(tryZ), r = zoneRate(tryZ), a = zoneArea(tryZ);
   const bar = Number(tryZ["Pump bar"]) || DEFAULT_PUMP_BAR;
+  // What the Fertigation tab will use for overhead plots: the flow at its field pressure, scaled to the heads normally on.
+  const over = zonePlotsNow().filter(p => p.type !== "drip"), fb = Number(state.fert?.data?.injector?.fertBar) || 4.8;
+  const meas = Number(tryZ["Flow L/min"]), at = Number(tryZ["Flow bar"]), on = zoneHeadsOn(), fh = Number(tryZ["Flow heads"]) || over.reduce((t, p) => t + RP.heads(p), 0);
+  const fert = over.length && meas > 0 && at > 0 && on ? meas * Math.sqrt(fb / at) * on / (fh || on) : null;
   $("zFlowSum").textContent = !f ? "No flow yet: watering amounts show minutes only."
-    : `At ${bar} bar: ${f.toFixed(1)} L/min · ${fmtL(f * 60)} an hour${r && a ? ` · ${r.toFixed(1)} mm an hour over ${Math.round(a)} m²` : ""}. 30 minutes ≈ ${waterText(tryZ, 30)}.`;
+    : `At ${bar} bar: ${f.toFixed(1)} L/min · ${fmtL(f * 60)} an hour${r && a ? ` · ${r.toFixed(1)} mm an hour over ${Math.round(a)} m²` : ""}. 30 minutes ≈ ${waterText(tryZ, 30)}.`
+      + (fert ? ` Through the injector at ${fb} bar: ${fert.toFixed(1)} L/min${fh && fh !== on ? ` (scaled from ${fh} heads measured to the ${on} normally on)` : ""}.` : "");
+}
+
+// ---- Plots: the Fertigation tab's blocks and tunnels (fertigation_settings.data.areas).
+// Their layout is edited here only (Zones → Edit, or the hand-valve card); the mixer reads it.
+const RP = window.RB_PLOTS;
+const r1 = x => Math.round(x * 10) / 10;
+let zPlots = [];          // working copies of the plots being edited (a zone's, or the one hand-valve plot)
+let zPlotsDirty = false;
+let zRemoved = [];        // ids of plots removed while editing
+let xEditing = null;      // id of the hand-valve plot open in the plot editor
+const fertAreas = () => state.fert?.data?.areas || [];
+const fertNozzles = () => state.fert?.data?.nozzles || [];
+const zoneKnown = id => !!id && state.zones.some(z => z.id === id);
+const zonePlotsNow = () => zEditing ? zPlots.filter(a => a.zoneId === zEditing) : [];
+const zoneHeadsOn = () => zonePlotsNow().filter(a => a.type !== "drip").reduce((t, a) => t + RP.headsOn(a), 0);
+function zHeadsAndArea() {
+  const mine = zonePlotsNow(), over = mine.filter(a => a.type !== "drip");
+  const on = zoneHeadsOn();
+  $("zHeadsNormalRow").classList.toggle("hidden", !over.length);
+  $("zHeadsNormalTxt").textContent = over.length ? `${on} heads, from the laterals ticked below. Untick if some were off or extra were on when you measured.` : "";
+  $("zHeadsRow").classList.toggle("hidden", (over.length && $("zHeadsNormal").checked) || (mine.length > 0 && !over.length));
+  if (mine.length) {
+    const sum = mine.reduce((t, a) => t + RP.area(a), 0);
+    $("zArea").value = r1(sum); $("zArea").disabled = true;
+    $("zAreaHint").textContent = `Worked out from the beds below${mine.length > 1 ? ` (${mine.map(a => `${a.name} ${Math.round(RP.area(a))} m²`).join(" + ")})` : ""}`;
+  } else $("zArea").disabled = false;
+}
+function plotSummary(a) {
+  const ar = Math.round(RP.area(a));
+  return a.type === "drip"
+    ? `${a.beds} beds × ${a.bedLen} m × ${a.bedWidth} m = ${ar} m² of bed · ${a.linesPerBed} lines per bed · tape ${a.tapeLph100} L/h per 100 m`
+    : `${a.beds} beds × ${a.bedLen} m × ${a.pitch} m = ${ar} m² · ${(a.laterals || []).length} laterals, ${RP.headsOn(a)} of ${RP.heads(a)} heads normally on`;
+}
+// One plot's fields. i = its place in zPlots. ownFlow: a hand-valve plot keeps its own flow figures.
+function plotForm(a, i, ownFlow) {
+  const v = x => esc(x ?? "");
+  const num = (label, key, unit, extra = "") => `<div class="switchrow"><span>${label}</span><span class="row" style="gap:6px"><input type="number" step="any" inputmode="decimal" data-pf="${i}|${key}" value="${v(a[key])}" style="width:90px" ${extra}>${unit ? " " + unit : ""}</span></div>`;
+  const txt = (label, key, ph = "") => `<label class="field">${label} <input data-pf="${i}|${key}" value="${v(a[key])}" placeholder="${esc(ph)}" maxlength="200"></label>`;
+  const sel = (label, key, opts) => `<label class="field">${label} <select data-pf="${i}|${key}">${opts.map(([val, t]) => `<option value="${esc(val)}"${String(a[key] ?? "") === String(val) ? " selected" : ""}>${esc(t)}</option>`).join("")}</select></label>`;
+  const zones = [["", "Hand valve (no zone)"], ...state.zones.filter(z => z.Controller).map(z => [z.id, z.Name])];
+  if (a.zoneId && !zoneKnown(a.zoneId)) zones.push([a.zoneId, "Zone not found"]);
+  const groups = [...new Set([...fertAreas().map(x => x.group), ...RP.GROUPS, a.group].filter(Boolean))];
+  const noz = fertNozzles().filter(n => n.type === (a.type === "drip" ? "drip" : "overhead"));
+  const nozOpts = [["", "— pick —"], ...noz.map(n => [n.name, `${n.name} (${n.rate} ${a.type === "drip" ? "L/h per 100 m" : "L/min per head"})`])];
+  if (a.nozzle && !noz.some(n => n.name === a.nozzle)) nozOpts.push([a.nozzle, a.nozzle]);
+  const moved = zEditing && a.zoneId !== zEditing;
+  const lats = a.type === "drip" ? "" : `<div class="small" style="font-weight:600;margin-top:4px">Laterals <span class="muted" style="font-weight:400">(ticked = normally on)</span></div>
+    ${(a.laterals || []).map((l, k) => `<div class="row" style="gap:6px;flex-wrap:nowrap"><input type="checkbox" data-pl="${i}|${k}|on"${l.on ? " checked" : ""} aria-label="${esc(l.name)} normally on"><input data-pl="${i}|${k}|name" value="${v(l.name)}" style="flex:1;min-width:0" aria-label="Lateral name"><input type="number" inputmode="numeric" min="0" step="1" data-pl="${i}|${k}|heads" value="${v(l.heads)}" style="width:64px" aria-label="Heads"> heads <button type="button" class="plain" data-xdellat="${i}|${k}" aria-label="Remove ${esc(l.name)}">✕</button></div>`).join("")}
+    <div><button type="button" class="plain" data-xaddlat="${i}">+ Lateral</button></div>`;
+  const spec = a.type === "drip"
+    ? num("Beds", "beds", "") + num("Bed length", "bedLen", "m") + num("Bed width", "bedWidth", "m") + num("Drip lines per bed", "linesPerBed", "")
+      + sel("Tape", "nozzle", nozOpts) + num("Tape flow", "tapeLph100", "L/h per 100 m")
+    : num("Beds", "beds", "") + num("Bed length", "bedLen", "m") + num("Bed + path pitch", "pitch", "m") + sel("Nozzle", "nozzle", nozOpts) + lats;
+  const flow = ownFlow && a.type !== "drip" ? `<div class="small" style="font-weight:600;margin-top:4px">Flow</div>`
+    + num("Flow (whole plot)", "flow", "L/min") + num("…measured with the pump at", "flowBar", "bar") + num("Heads running when measured", "flowHeads", "heads", 'placeholder="all"') + txt("Where the figure came from", "flowSrc") : "";
+  const tags = Object.entries(RP.TAGS).map(([k, t]) => `<label class="row small" style="gap:6px"><input type="checkbox" data-ptag="${i}|${k}"${(a.tags || []).includes(k) ? " checked" : ""}> ${esc(t)}</label>`).join("");
+  return `<div class="stack" style="gap:8px;border-top:1px solid var(--line, #ddd);padding-top:10px" data-plot="${esc(a.id)}">
+    <div><b id="xpn-${i}">${esc(a.name)}</b> <span class="small muted">${a.type === "drip" ? "drip tunnel" : "overhead"}</span><br><span class="small" id="xps-${i}">${esc(plotSummary(a))}</span></div>
+    ${moved ? `<div class="banner warn">Moves to ${esc(a.zoneId ? (state.zones.find(z => z.id === a.zoneId)?.Name || "another zone") : "the hand-valve plots")} when you save.</div>` : ""}
+    ${txt("Name", "name")}
+    ${sel("Irrigation zone", "zoneId", zones)}
+    ${txt("Valve note", "zone", "e.g. hand valve at the shed")}
+    ${sel("Planner block", "plannerBlock", [["", "— none —"], ...RP.PB_LIST.map(b => [b, b])])}
+    ${a.type === "drip" ? "" : txt("Planner beds (blank = whole block)", "plannerBeds", "e.g. AB1-AB11")}
+    ${sel("Group on the Fertigation tab", "group", groups.map(g => [g, g]))}
+    ${spec}${flow}
+    <div class="small" style="font-weight:600;margin-top:4px">Crop rules <span class="muted" style="font-weight:400">(cautions on the Fertigation tab)</span></div>
+    <div class="stack" style="gap:4px">${tags}</div>
+    <details><summary class="small" style="font-weight:600">Shed test for fertigation${a.draw || a.tested ? ` <span class="muted" style="font-weight:400">· ${a.tested ? "tested and drawing" : `draws ${a.draw} L/min`}</span>` : ""}</summary>
+      <div class="stack" style="gap:8px;margin-top:8px">
+        <span class="small muted">What you saw with this plot running on its own. Readings for plots run together go on the Pump card.</span>
+        ${num("Jug-test draw", "draw", "L/min")}${a.type === "drip" ? "" : num("In gauge (mainline shut)", "psiIn", "psi") + num("Out gauge", "psiOut", "psi")}
+        <div class="switchrow"><span><b>Tested and drawing</b><br><span class="small muted">Uses the setting below instead of the estimate when it runs alone</span></span><input type="checkbox" data-pf="${i}|tested"${a.tested ? " checked" : ""} aria-label="Tested and drawing"></div>
+        ${num("Run at pump", "runBar", "bar", 'placeholder="default"')}
+        ${sel("Mainline when injecting", "mainline", [["", "—"], ["shut", "Fully shut"], ["part", "Part-open"]])}
+        ${num("Out gauge when drawing", "outPsi", "psi")}
+        ${txt("Test note", "testNote")}
+      </div></details>
+    ${txt("Notes", "notes")}
+    <div><button type="button" class="plain" data-xdel="${i}">Remove ${esc(a.name)}</button></div>
+  </div>`;
+}
+function drawPlots() {
+  const host = xEditing ? $("xPlot") : $("zPlots");
+  host.innerHTML = zPlots.map((a, i) => plotForm(a, i, !!xEditing)).join("") || `<span class="small muted">No plots on this zone. Add one if the Fertigation tab should dose it.</span>`;
+  if (zEditing) zFlowSummary();
+}
+function plotTouched(i) {
+  zPlotsDirty = true;
+  const a = zPlots[i];
+  if ($("xps-" + i)) $("xps-" + i).textContent = plotSummary(a);
+  if ($("xpn-" + i)) $("xpn-" + i).textContent = a.name;
+  if (zEditing) zFlowSummary();
+}
+function plotInput(e) {
+  const d = e.target.dataset, t = e.target;
+  if (d.pf) {
+    const [i, key] = d.pf.split("|"), a = zPlots[+i];
+    a[key] = t.type === "checkbox" ? t.checked : t.type === "number" ? (t.value === "" ? null : Number(t.value)) : t.value;
+    if (key === "nozzle" && a.type === "drip") { const n = fertNozzles().find(n => n.name === t.value); if (n) { a.tapeLph100 = n.rate; a.flowSrc = `From tape rating: ${n.name}`; drawPlots(); } }
+    plotTouched(+i); return true;
+  }
+  if (d.pl) {
+    const [i, k, key] = d.pl.split("|"), l = zPlots[+i].laterals[+k];
+    l[key] = key === "on" ? t.checked : key === "heads" ? (t.value === "" ? 0 : Number(t.value)) : t.value;
+    plotTouched(+i); return true;
+  }
+  if (d.ptag) {
+    const [i, k] = d.ptag.split("|"), a = zPlots[+i];
+    a.tags = (a.tags || []).filter(x => x !== k); if (t.checked) a.tags.push(k);
+    plotTouched(+i); return true;
+  }
+  return false;
+}
+function checkPlots() {
+  for (const a of zPlots) {
+    if (!String(a.name || "").trim()) return "Every plot needs a name.";
+    for (const k of a.type === "drip" ? ["beds", "bedLen", "bedWidth", "linesPerBed", "tapeLph100"] : ["beds", "bedLen", "pitch"])
+      if (!(Number(a[k]) > 0)) return `${a.name}: beds, lengths${a.type === "drip" ? ", lines and tape flow" : " and pitch"} must be more than 0.`;
+    if (a.type !== "drip" && !RP.heads(a)) return `${a.name}: needs at least one lateral with heads.`;
+    if (a.type === "drip" && !Number.isInteger(Number(a.beds))) return `${a.name}: beds must be a whole number.`;
+  }
+  return null;
+}
+// Save changes to the mixer's settings row, guarded by updated_at. On a clash, fetch the newest copy and apply
+// the same change again (the change only touches the plots, injectors or nozzles edited here).
+async function saveFert(change) {
+  for (let tries = 0; tries < 3; tries++) {
+    const { data: cur, error } = await sb.from("fertigation_settings").select("data,updated_at").eq("id", "main").maybeSingle();
+    if (error) throw error;
+    if (!cur) throw new Error("the Fertigation settings aren't in the database yet");
+    const next = JSON.parse(JSON.stringify(cur.data));
+    change(next);
+    next.savedAt = new Date().toISOString();
+    const { data: done, error: e2 } = await sb.from("fertigation_settings").update({ data: next, updated_by: who() })
+      .eq("id", "main").eq("updated_at", cur.updated_at).select("updated_at");
+    if (e2) throw e2;
+    if (done && done.length) { fertChanged = true; return; }
+  }
+  throw new Error("another device kept saving at the same moment. Try again");
+}
+// Put the edited plots back into the settings: replace by id, add new ones, drop removed ones.
+function applyPlots(data) {
+  data.areas = (data.areas || []).filter(a => !zRemoved.includes(a.id));
+  for (const p of zPlots) {
+    const k = data.areas.findIndex(a => a.id === p.id);
+    if (k >= 0) data.areas[k] = p; else data.areas.push(p);
+  }
+}
+async function saveXPlot(t, removing) {
+  const why = removing ? null : checkPlots();
+  if (why) { alert(why); return; }
+  t.disabled = true;
+  try { await saveFert(applyPlots); }
+  catch (err) { t.disabled = false; alert("Couldn't save: " + (err.message || err)); return; }
+  t.disabled = false;
+  xEditing = null; zPlots = []; zPlotsDirty = false; tab = "zones"; await load();
+}
+// ---- Injectors and the nozzle/tape list (fertigation_settings.data.injectors / .nozzles), edited on the Pump screen.
+let pInj = [], pNoz = [], pActive = 0, pPartsDirty = false;
+function drawPumpParts() {
+  const has = !!state.fert;
+  $("puInjCard").classList.toggle("hidden", !has); $("puNozCard").classList.toggle("hidden", !has);
+  if (!has) return;
+  const num = (attr, k, key, label, unit, val) => `<div class="switchrow"><span>${label}</span><span class="row" style="gap:6px"><input type="number" step="any" inputmode="decimal" data-${attr}="${k}|${key}" value="${esc(val ?? "")}" style="width:90px"> ${unit}</span></div>`;
+  $("puInj").innerHTML = pInj.map((x, k) => `<div class="stack" style="gap:6px;border-top:1px solid var(--line, #ddd);padding-top:8px">
+      <label class="row small" style="gap:8px;font-weight:600"><input type="radio" name="injOn" data-inj="${k}|on"${k === pActive ? " checked" : ""}> In the loop now</label>
+      <label class="field">Injector <input data-inj="${k}|name" value="${esc(x.name)}" maxlength="80"></label>
+      ${num("inj", k, "through", "Passes itself (at the field pressure)", "L/min", x.through)}
+      ${num("inj", k, "draw", "Typical draw", "L/min", x.draw)}
+      ${num("inj", k, "outLo", "Out gauge target, low", "psi", x.outLo)}
+      ${num("inj", k, "outHi", "Out gauge target, high", "psi", x.outHi)}
+      <label class="field">Notes <input data-inj="${k}|note" value="${esc(x.note || "")}" maxlength="300"></label>
+      ${k === pActive ? "" : `<div><button type="button" class="plain" data-injdel="${k}">Remove ${esc(x.name)}</button></div>`}</div>`).join("");
+  $("puNoz").innerHTML = pNoz.map((n, k) => `<div class="stack" style="gap:6px;border-top:1px solid var(--line, #ddd);padding-top:8px">
+      <label class="field">Name <input data-noz="${k}|name" value="${esc(n.name)}" maxlength="80"></label>
+      <label class="field">Type <select data-noz="${k}|type"><option value="overhead"${n.type !== "drip" ? " selected" : ""}>Overhead nozzle</option><option value="drip"${n.type === "drip" ? " selected" : ""}>Drip tape</option></select></label>
+      ${num("noz", k, "rate", n.type === "drip" ? "Flow" : "Flow per head", n.type === "drip" ? "L/h per 100 m" : "L/min", n.rate)}
+      <label class="field">Where the figure came from <input data-noz="${k}|src" value="${esc(n.src || "")}" maxlength="300"></label>
+      <div><button type="button" class="plain" data-nozdel="${k}">Remove</button></div></div>`).join("");
+}
+function pumpPartsInput(e) {
+  const t = e.target, d = t.dataset;
+  const [k, key] = (d.inj || d.noz).split("|"), list = d.inj ? pInj : pNoz;
+  pPartsDirty = true;
+  if (d.inj && key === "on") { pActive = +k; drawPumpParts(); return; }
+  list[+k][key] = t.type === "number" ? (t.value === "" ? null : Number(t.value)) : t.value;
+  if (d.noz && key === "type") drawPumpParts();
+}
+function checkPumpParts() {
+  const names = pInj.map(x => String(x.name || "").trim());
+  if (names.some(n => !n)) return "Every injector needs a name.";
+  if (new Set(names).size !== names.length) return "Two injectors have the same name.";
+  if (pInj.some(x => !(Number(x.through) > 0))) return "Each injector needs the flow it passes (more than 0).";
+  if (pNoz.some(n => !String(n.name || "").trim() || !(Number(n.rate) > 0))) return "Each nozzle or tape needs a name and a flow.";
+  return null;
+}
+function handPlots() { return fertAreas().filter(a => !zoneKnown(a.zoneId)); }
+function renderHand() {
+  const card = $("handCard"), list = handPlots();
+  card.classList.toggle("hidden", !state.fert);
+  if (!state.fert) return;
+  $("handBody").innerHTML = list.map(a => {
+    const f = a.type !== "drip" && Number(a.flow) ? ` · ${a.flow} L/min${a.flowBar ? ` at ${a.flowBar} bar` : ""}` : "";
+    return `<div class="between"><span><b>${esc(a.name)}</b><br><span class="muted">${esc(plotSummary(a))}${f}</span></span><button class="plain" data-xedit="${esc(a.id)}">Edit</button></div>`;
+  }).join("") || `<span class="muted">None. Every plot is on a zone.</span>`;
 }
 
 // "47 L/min · 7.4 mm an hour" under each zone, from the shared flow figures.
@@ -1514,15 +1779,33 @@ document.addEventListener("click", async e => {
     const wl = (Number(z["Area width m"]) || 0) * (Number(z["Area length m"]) || 0);
     $("zAreaHint").textContent = wl ? `Blank = ${Math.round(wl)} m² (${z["Area width m"]} × ${z["Area length m"]} m from the Planner)` : "Needed for mm";
     $("zArea").placeholder = wl ? String(Math.round(wl)) : "unknown";
+    zPlots = JSON.parse(JSON.stringify(fertAreas().filter(a => a.zoneId === z.id))); zRemoved = []; zPlotsDirty = false; xEditing = null;
+    $("zPlotsCard").classList.toggle("hidden", !state.fert);
+    { const on = zPlots.filter(a => a.type !== "drip").reduce((t, a) => t + RP.headsOn(a), 0), all = zPlots.filter(a => a.type !== "drip").reduce((t, a) => t + RP.heads(a), 0);
+      const fh = Number(z["Flow heads"]); $("zHeadsNormal").checked = fh ? fh === on : on === all; }
+    drawPlots();
     zFlowSummary();
     $("zNotes").value = z.Notes || "";
     $("zWire").textContent = z.Controller === "Rain Bird" ? `Rain Bird station ${z.Station}`
       : `LinkTap ${z["Device ID"] || "?"}${z.Station ? " outlet " + z.Station : ""}`;
     tab = "zedit"; render(); window.scrollTo(0, 0);
   } else if (t.id === "pumpEdit") {
-    prPicked = []; drawPumpEditor(); tab = "pedit"; render(); window.scrollTo(0, 0);
+    prPicked = []; drawPumpEditor();
+    pInj = JSON.parse(JSON.stringify(state.fert?.data?.injectors || [])); pNoz = JSON.parse(JSON.stringify(fertNozzles()));
+    pActive = Math.max(0, pInj.findIndex(x => x.name === state.fert?.data?.injector?.active)); pPartsDirty = false; drawPumpParts();
+    tab = "pedit"; render(); window.scrollTo(0, 0);
   } else if (t.id === "pBack2") {
-    tab = "zones"; render();
+    if (pPartsDirty && !confirm("Leave without saving the injector and nozzle changes?")) return;
+    pPartsDirty = false; tab = "zones"; render();
+  } else if (d.injadd) {
+    pInj.push({ name: "New injector", through: 30, draw: 1.5, outLo: 30, outHi: 35, note: "" }); pPartsDirty = true; drawPumpParts();
+  } else if (d.injdel != null) {
+    if (!t.dataset.sure) { t.dataset.sure = 1; t.textContent = "Tap again to remove it"; return; }
+    const k = +d.injdel; pInj.splice(k, 1); if (pActive > k) pActive--; pPartsDirty = true; drawPumpParts();
+  } else if (d.nozadd) {
+    pNoz.push({ name: "New nozzle", type: "overhead", rate: 5, src: "" }); pPartsDirty = true; drawPumpParts();
+  } else if (d.nozdel != null) {
+    pNoz.splice(+d.nozdel, 1); pPartsDirty = true; drawPumpParts();
   } else if (d.przone) {
     prPicked = prPicked.includes(d.przone) ? prPicked.filter(x => x !== d.przone) : [...prPicked, d.przone]; drawPrZones();
   } else if (t.id === "pumpSave") {
@@ -1531,7 +1814,13 @@ document.addEventListener("click", async e => {
     if (row["Min flow L/min"] != null && !(row["Min flow L/min"] >= 0)) { alert("Lowest flow must be 0 or more."); return; }
     if (row["Max flow L/min"] != null && !(row["Max flow L/min"] > 0)) { alert("Highest flow must be more than 0."); return; }
     if (row["Min flow L/min"] != null && row["Max flow L/min"] != null && row["Min flow L/min"] > row["Max flow L/min"]) { alert("The lowest flow is more than the highest."); return; }
+    const whyP = pPartsDirty ? checkPumpParts() : null;
+    if (whyP) { alert(whyP); return; }
     t.disabled = true;
+    if (pPartsDirty) {
+      try { await saveFert(data => { data.injectors = pInj; data.nozzles = pNoz; data.injector = { ...(data.injector || {}), active: pInj[pActive]?.name || data.injector?.active }; }); pPartsDirty = false; }
+      catch (err) { t.disabled = false; alert("Couldn't save the injectors: " + (err.message || err)); return; }
+    }
     const { error } = await sb.from("pump_settings").update(row).eq("id", "main");
     t.disabled = false;
     if (error) { alert("Couldn't save: " + error.message); return; }
@@ -1559,7 +1848,8 @@ document.addEventListener("click", async e => {
     if (error) { alert("Couldn't delete: " + error.message); return; }
     await load(); drawPumpEditor();
   } else if (t.id === "zBack") {
-    zEditing = null; tab = "zones"; render();
+    if (zPlotsDirty && !confirm("Leave without saving the plot changes?")) return;
+    zEditing = null; zPlots = []; zPlotsDirty = false; tab = "zones"; render();
   } else if (t.id === "zSave") {
     const name = $("zName").value.trim(), max = Number($("zMax").value);
     if (!name) { alert("Give it a name."); return; }
@@ -1570,11 +1860,41 @@ document.addEventListener("click", async e => {
       if (why) { alert(why); return; }
       Object.assign(row, f);
     }
+    const whyP = checkPlots();
+    if (whyP) { alert(whyP); return; }
     t.disabled = true;
+    if (zPlotsDirty) {
+      try { await saveFert(applyPlots); }
+      catch (err) { t.disabled = false; alert("Couldn't save the plots: " + (err.message || err)); return; }
+    }
     const { error } = await sb.from("irrigation_zones").update(row).eq("id", zEditing);
     t.disabled = false;
     if (error) { alert("Couldn't save: " + error.message); return; }
-    zEditing = null; tab = "zones"; await load();
+    zEditing = null; zPlots = []; zPlotsDirty = false; tab = "zones"; await load();
+  } else if (d.xadd) {
+    zPlots.push(RP.blank(d.xadd, zEditing || "")); zPlotsDirty = true; drawPlots();
+    document.querySelector(`[data-plot="${zPlots.at(-1).id}"]`)?.scrollIntoView({ block: "start" });
+  } else if (d.xnew || d.xedit) {
+    const a = d.xnew ? RP.blank(d.xnew, "") : fertAreas().find(a => a.id === d.xedit);
+    if (!a) return;
+    xEditing = a.id; zEditing = null; zPlots = [JSON.parse(JSON.stringify(a))]; zRemoved = []; zPlotsDirty = !!d.xnew;
+    drawPlots(); tab = "xedit"; render(); window.scrollTo(0, 0);
+  } else if (d.xaddlat != null) {
+    const a = zPlots[+d.xaddlat]; a.laterals = a.laterals || [];
+    a.laterals.push({ name: "Lateral " + (a.laterals.length + 1), heads: a.laterals[0]?.heads || 3, on: true }); zPlotsDirty = true; drawPlots();
+  } else if (d.xdellat) {
+    const [i, k] = d.xdellat.split("|"); zPlots[+i].laterals.splice(+k, 1); zPlotsDirty = true; drawPlots();
+  } else if (d.xdel != null) {
+    const a = zPlots[+d.xdel];
+    if (!t.dataset.sure) { t.dataset.sure = 1; t.textContent = `Tap again to remove ${a.name} from the Fertigation tab`; return; }
+    zRemoved.push(a.id); zPlots.splice(+d.xdel, 1); zPlotsDirty = true;
+    if (xEditing) { await saveXPlot(t, true); return; }
+    drawPlots();
+  } else if (t.id === "xBack") {
+    if (zPlotsDirty && !confirm("Leave without saving?")) return;
+    xEditing = null; zPlots = []; zPlotsDirty = false; tab = "zones"; render();
+  } else if (t.id === "xSave") {
+    await saveXPlot(t, false);
   } else if (d.edit) {
     openEditor(state.programs.find(p => p.id === d.edit));
   } else if (t.id === "newProgram") {

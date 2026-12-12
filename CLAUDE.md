@@ -13,6 +13,7 @@ This repo is Taylor's irrigation controller app for Roseberry Growers, a certifi
 |---|---|
 | `index.html` | The irrigation controller. Tabs: Today, Programs, Zones, Health, and **Fertigation**. Signs in with the farm password via supabase-js; storage key `roseberry_irrigation_auth`. |
 | `fertigation.html` | The Fertigation tab: the mixer, shown in an `<iframe id="fertFrame">` inside `index.html`. |
+| `plots.js` | Shared by both pages: Planner block list, crop-rule tags, plot area/heads maths, and which parts of `fertigation_settings` the Zones tab owns (`OWNED`, `takeOwned`). |
 | `supabase/fertigation_migration.sql` | The tables and functions the tab uses. **Already applied** to the live database on 9 Dec 2026. |
 | `supabase/fertigation_seed.sql` | The settings as first moved in. **Already applied.** Only inserts when no row exists, so it can't overwrite later saves. |
 | `tests/` | Browser tests for the Fertigation tab (`test_fertigation.py`, with a stand-in for Supabase and golden numbers), plus the bridge's own tests (`test_*.py`, run with pytest). See *Testing*. |
@@ -26,12 +27,22 @@ Each zone's flow lives in `irrigation_zones` (added by `migrations/20261212_1_zo
 
 - **Irrigation side** (`zoneFlow`, `zoneRate`, `waterFor` in `index.html`): flow at the pump setting = Flow L/min × √(Pump bar ÷ Flow bar); mm/h = that × 60 ÷ area. A catch-cup `Measured precipitation mm/hr` wins over it; zones with no flow fall back to heads × `Head flow L/hr`. Today, Programs (list and editor), Quick water and Zones show litres and mm per run or cycle.
 - **Bridge** (`Zone.flow_now`, `Zone.mm_per_hour` in `bridge/models.py`, same maths): fills `Applied mm` and puts litres in `Notes` on each finished run in `irrigation_events`.
-- **Fertigation tab** (`zoneSync()` in `fertigation.html`): an overhead plot on a zone with a flow takes `Flow L/min`, `Flow bar`, `Flow heads` and `Flow source` from the zone (Setup shows them read-only). Drip tunnels sharing a zone keep their tape figures for the split, scaled (factor rounded to 0.001) so they add up to the zone's flow. Plots with no zone, or zones with no flow, use their own Setup figures.
+- **Fertigation tab** (`zoneSync()` in `fertigation.html`): an overhead plot on a zone with a flow takes `Flow L/min`, `Flow bar`, `Flow heads` and `Flow source` from the zone. Normal watering pressure (`normalBar`) is the most common zone `Pump bar`. Drip tunnels sharing a zone keep their tape figures for the split, scaled (factor rounded to 0.001) so they add up to the zone's flow. Plots with no zone (hand-valve plots) use their own figures; a plot on a zone with no flow yet falls back to its old figures in the settings.
 - `supabase/pump_and_flow_details.sql` adds `Flow measured` (measured vs paper figure), `Flow measured on` and `Fill minutes` (fill-and-flush) to each zone, plus `pump_settings` (one row: the EsyBox's comfortable min/max flow) and `pump_runs` (readings for zones run together: pump bar, flow, gauges, dipstick draw). The Zones tab shows and edits them (Pump card). The mixer takes `pairMax` from `pump_settings."Max flow L/min"` when it's set; `pump_runs` and `Fill minutes` aren't used in any maths yet.
 - `supabase/pump_runs_injector.sql` adds `Injector` (name from the mixer's injector list) and `Mainline` (`shut`/`part`/`open`) to `pump_runs`, because gauges and draw depend on both. The Pump card groups readings by injector; the app reads the injector list from `fertigation_settings`.
 - **Shed readings feed the mixer** (`supabase/pump_runs_plots.sql`: `Plots` = mixer plot ids, `Jar L`/`Jar s` = jar test). `READ(items)` in `fertigation.html` finds the newest reading with exactly the run's plots on the injector in the loop (or no injector noted). If it drew: verdict "Will draw (measured)", its draw sets inject minutes (a draw typed on the Run tab still wins), and the run sheet shows its in gauge, out gauge target and mainline. If it didn't draw (draw 0): verdict stop, cost 99, so auto-pairing avoids it. Readings are entered on each run card ("Record what you saw on this run") or on the Pump card (plot chips). Readings with no `Plots` aren't matched.
 - Shared valves (Z9, Z12) are split by tape flow (length × lines × each tunnel's tape rating), not tape length alone, so GH1's measured 309 L/h per 100 m still counts.
 - The first figures were copied exactly from the mixer's settings, so the golden numbers didn't change. `tests/test_fertigation.py` checks the golden numbers both with and without zone flows.
+
+## One set of settings (Dec 2026): who edits what
+
+Taylor asked that the app not feel like two apps with two sets of settings. Every figure has one place it's typed:
+- **Zones → Edit** (`index.html`, "What it waters" card): each plot on that zone, i.e. its entry in `fertigation_settings.data.areas`: name, zone, Planner block/beds, group, beds, bed length, pitch / bed width, drip lines, tape, nozzle, laterals (heads, normally on), crop-rule tags, and the per-plot shed test (jug-test draw, gauges, tested setting). Plots with no controller zone (Back Paddock, I South) are on the **Plots on hand valves** card and keep their own flow there.
+- The zone's `Watered area m2` is written from its plots' area when saved (overhead: beds × length × pitch; drip: bed area), so the irrigation side, the bridge and the mixer use one area. "Measured with the normal laterals on" (ticked) saves `Flow heads` = heads on normally ticked laterals.
+- **Zones → Pump → Edit**: injectors (and which is in the loop, `injector.active`) and the nozzle/tape list.
+- **Fertigation → Settings** (`#setup`): only mixer settings (pressures, thresholds, timings, drum and ruler, backup) plus a read-only plot table.
+- The Zones tab saves with `saveFert()` (guarded by `updated_at`, re-applies its change on a clash) and sets `fertChanged`, so the mixer frame reloads next time the tab opens (unless it has unsaved changes). The mixer's *Keep mine* and its "newer copy on this device" both take `areas`, `nozzles`, `injectors` and `injector.active` from the database (`RP.takeOwned`), so they can't undo a Zones-tab change.
+- Per-plot jug-test draws and the tested setting were kept on the plot (not turned into `pump_runs` readings), because a single-plot reading changes the verdict (E would show "Will draw (measured)") and so the pairing.
 
 ## Fertigation tab — how it fits together
 
@@ -42,10 +53,10 @@ Each zone's flow lives in `irrigation_zones` (added by `migrations/20261212_1_zo
   - The boot script (`<script id="boot">`, at the end of the file) loads the settings row and `irrigation_zones`, puts them on `window.__FERT`, then runs the main code from `<script type="text/plain" id="main">`.
   - With no signal it falls back to the last copy on the device: localStorage keys `fert-state` and `fert-zones`.
   - The run selection is kept per device under `fert-sel`.
-- **Settings live in the database, not in code.** `public.fertigation_settings`, one row with `id = 'main'`, holds everything Taylor can change in Setup: plots, flows, nozzles, injectors, products, recipes, drum and pressure settings. A shared "plan sent to phone" lives inside that same data under `plan`.
+- **Settings live in the database, not in code.** `public.fertigation_settings`, one row with `id = 'main'`, holds plots, nozzles, injectors (edited on the Zones tab), and products, recipes, drum and pressure settings (edited in the mixer). A shared "plan sent to phone" lives inside that same data under `plan`.
   - Saving is an update guarded by `updated_at`. If another device saved first, Taylor is asked *Load theirs* / *Keep mine*.
   - A trigger copies every replaced version into `fertigation_settings_history`. To restore one, copy its `data` back into `main`.
-  - **Don't hard-code farm data in the code.** Change it in the settings row, or let Taylor change it in Setup. `migrate()` in the main script adds defaults for any new fields.
+  - **Don't hard-code farm data in the code.** Change it in the settings row, or let Taylor change it on the Zones tab or in Settings. `migrate()` in the main script adds defaults for any new fields.
 - **Access.** Row-level security is on. The farm login (`authenticated`) can read and write the settings and read the history; `anon` gets nothing.
 - **Logging to the Planner** goes through two database functions; the browser never sends raw SQL.
   - `fertigation_log_check(p jsonb)` returns rows `(k, v)`. `k='dup'` is a fertigation already logged on those beds that day; `k='found'` is a product name that exists in `spray_products`.
@@ -162,7 +173,7 @@ Sili-Cal (B) carries boron, so Alan's Mix 2 alternates week A (with Sili-Cal B) 
 
 ## Plots, Planner blocks and irrigation zones
 
-Each plot in the settings has a `zoneId` pointing at `irrigation_zones.id`. Setup has a zone picker, and the run sheet shows the zone and its Rain Bird station.
+Each plot in the settings has a `zoneId` pointing at `irrigation_zones.id`. Its zone is picked on the plot (Zones → Edit), and the run sheet shows the zone and its Rain Bird station.
 
 | Plot | Planner block | Zone | Controller |
 |---|---|---|---|
