@@ -110,7 +110,12 @@ const QAt=bar=>+INJ().through*Math.sqrt(Math.max(1,inPsiAt(bar))/Math.max(1,inPs
    The newest matching reading wins. Readings with no plots listed (older ones by zone only) aren't matched. */
 const RDS=()=>window.__FERT.readings||[];
 const READ=items=>{if(!items||!items.length)return null;const key=items.map(i=>i.a.id).sort().join('+'),inj=INJ().name;
- return RDS().filter(r=>(r.Plots||[]).length&&[...r.Plots].sort().join('+')===key&&(!r.Injector||r.Injector===inj)).sort((a,b)=>String(b['Measured on']||b['Created at']||'').localeCompare(String(a['Measured on']||a['Created at']||'')))[0]||null};
+ return RDS().filter(r=>(r.Plots||[]).length&&[...r.Plots].sort().join('+')===key&&(!r.Injector||r.Injector===inj)).sort(RP.newerFirst)[0]||null};
+/* Another venturi that drew on exactly these plots (the newest reading for each venturi decides). Used when the one in the
+   loop didn't draw, or has no reading and isn't expected to draw: the run sheet then says to swap to it for that run. */
+const ALT=items=>{if(!items||!items.length)return null;const key=items.map(i=>i.a.id).sort().join('+'),inj=INJ().name,newest=L=>L.sort(RP.newerFirst)[0]||null;
+ const same=RDS().filter(r=>(r.Plots||[]).length&&[...r.Plots].sort().join('+')===key&&r.Injector&&r.Injector!==inj&&S.injectors.some(x=>x.name===r.Injector));
+ return newest([...new Set(same.map(r=>r.Injector))].map(n=>newest(same.filter(r=>r.Injector===n))).filter(r=>r&&+r['Draw L/min']>0))};
 const rdDay=r=>r['Measured on']?' on '+new Date(r['Measured on']+'T00:00:00').toLocaleDateString('en-AU',{day:'numeric',month:'short'}):'';
 const rdGauges=r=>r['In psi']!=null||r['Out psi']!=null?`in ${r['In psi']??'?'} / out ${r['Out psi']??'?'} psi`:'';
 const runBar=items=>items.length===1&&+items[0].a.runBar?+items[0].a.runBar:barFor(items[0].a.type);
@@ -133,9 +138,12 @@ const E={
   const tot=E.heads(a),on=a.laterals.reduce((t,l,i)=>t+(s.lat?.[i]?(+l.heads||0):0),0);
   const I=S.injector,k=Math.sqrt((+I.fertBar||1)/(+a.flowBar||+I.normalBar||+I.fertBar||1));return{area:a.beds*a.bedLen*a.pitch*on/tot,flow:(+a.flow||0)*k*on/(+a.flowHeads||tot),on,tot}},
  verdict(f,type,items){const ta=items&&testedOf(items);if(ta)return{k:'part',lvl:'ok',tested:1,t:`Tested: draws ${ta.draw||'?'} L/min at ${runBar(items)} bar, mainline ${ta.mainline==='shut'?'fully shut':'part-open'}${ta.outPsi?`, out ${ta.outPsi} psi`:''}`,s:'Will draw (tested)',c:.2};
-  const rd=READ(items);if(rd&&rd['Draw L/min']!=null){const dr=+rd['Draw L/min'],g=rdGauges(rd);
+  const rd=READ(items),alt=items&&ALT(items),swap=()=>({k:'part',lvl:'ok',measured:1,alt:1,rd:alt,t:`Drew ${+alt['Draw L/min']} L/min on the ${alt.Injector}${rdDay(alt)}${rdGauges(alt)?`: ${rdGauges(alt)}`:''}. Swap to it for this run`,s:'Will draw (swap venturi)',c:.35});
+  if(rd&&rd['Draw L/min']!=null){const dr=+rd['Draw L/min'],g=rdGauges(rd);
    if(dr>0)return{k:'part',lvl:'ok',measured:1,rd,t:`Drew ${dr} L/min when you ran it${rdDay(rd)}${g?`: ${g}`:''}`,s:'Will draw (measured)',c:.25};
+   if(alt)return swap();
    return{k:'nodraw',lvl:'stop',rd,t:`Didn't draw when you ran it${rdDay(rd)}${g?` (${g})`:''}. Fix the cause and record a new reading, or pick other plots`,s:"Didn't draw",c:99}}
+  if(alt){const v=E.verdict(f,type);if(v.lvl!=='ok')return swap()}
   const I=S.injector,Q=Math.round(QAt(barFor(type))*10)/10,ok=Q+(+I.margin),edge=Q+(+I.edge);
   if(f>I.pairMax)return{k:'high',lvl:'stop',t:`Over ${I.pairMax} L/min — more than the pump holds pressure for`,s:'Too much flow',c:99};
   if(f>=ok)return{k:'part',lvl:'ok',t:`${r1(f-Q)} L/min goes past the injector through the part-open mainline — room to pull the outlet down`,s:'Will draw',c:.3+Math.abs(f-(ok+I.pairMax)/2)/100};
@@ -162,11 +170,12 @@ const E={
   if(SEL.auto!==false)E.suggest(sel).forEach((g,i)=>g.forEach(x=>{x.s.run=i+1}));
   const byRun={};sel.forEach(x=>{(byRun[x.s.run||99]||=[]).push(x)});
   const runs=Object.keys(byRun).sort((a,b)=>a-b).map((k,i)=>{const g=E.group(byRun[k]);return{key:k,n:i+1,items:byRun[k],...g,v:E.verdict(g.flow,byRun[k][0].a.type,byRun[k]),col:RUNC[i%RUNC.length]}});
+  runs.forEach(r=>{r.inj=r.v.alt?r.v.rd.Injector:INJ().name;if(r.v.alt)warn('info',`Run ${r.n} (${r.items.map(i=>i.a.name).join(' + ')}): the ${INJ().name} in the loop ${READ(r.items)?"didn't draw":'isn\'t expected to draw'} here, but the ${r.inj} did. Swap venturis for this run.`)});
   const AT=runs.reduce((t,r)=>t+r.area,0);
   sel.forEach(x=>{const r=runs.find(r=>r.items.includes(x));x.dose=r.even[r.items.indexOf(x)]});
   const prods=items.map(i=>({...i,total:+i.r*AT/100}));
   let vDil=0;prods.forEach(x=>{if(x.p.minDil)vDil=Math.max(vDil,x.total/1000*x.p.minDil)});
-  runs.forEach(r=>{r.share=r.area/AT;const one=r.items.length===1?r.items[0].a.draw:null;const rd=READ(r.items),rdd=rd&&+rd['Draw L/min']>0?+rd['Draw L/min']:0;const d=+SEL.draws[r.items.map(i=>i.a.id).join('+')]||rdd||+one||0;r.draw=d||+INJ().draw||I.defaultDraw;r.drawSrc=d?'measured':'default'});
+  runs.forEach(r=>{r.share=r.area/AT;const one=r.items.length===1?r.items[0].a.draw:null;const rd=r.v.alt?r.v.rd:READ(r.items),rdd=rd&&+rd['Draw L/min']>0?+rd['Draw L/min']:0;const d=+SEL.draws[r.items.map(i=>i.a.id).join('+')]||rdd||+one||0;r.draw=d||+INJ().draw||I.defaultDraw;r.drawSrc=d?'measured':'default'});
   const need=Math.max(...runs.map(r=>I.minInject*r.draw/r.share));
   let V=+SEL.drumV||Math.min(I.drumMax,Math.max(20,Math.ceil(Math.max(need,vDil)/5)*5));
   if(vDil>I.drumMax)warn('stop',`Too concentrated for one ${I.drumMax} L drum (needs ${Math.ceil(vDil)} L of water for safe dilution). Split into two batches.`);
@@ -268,17 +277,19 @@ function partners(r){if(r.v.lvl==='ok')return'';const I=S.injector,type=r.items[
  return`<div class="sm" style="margin:6px 0 4px">Pair it with:</div><div class="chips" style="margin-top:0">${c.map(x=>`<button class="chip" data-addpick="${esc(x.a.id)}">+ ${esc(x.a.name)} → ${Math.round(x.G.flow)} L/min</button>`).join('')}</div>`}
 function runCard(r,pl){const I=S.injector,type=r.items[0].a.type,bar=runBar(r.items),inPsi=inPsiAt(bar),[oLo,oHi]=outTarget(type),drip=type==='drip',ta=testedOf(r.items);
  const big={part:'Will run',marginal:'Might run',low:"Won't run",high:"Won't run",nodraw:"Won't run"}[r.v.k];
- const rd=!ta&&r.v.measured?r.v.rd:null,ML={shut:'Fully shut',part:'Part-open',open:'Fully open'};
+ const rd=!ta&&r.v.measured?r.v.rd:null,ML={shut:'Fully shut',part:'Part-open',open:'Fully open'},adv=!ta?shutAdv(r):null;
  const parts=r.items.map((x,k)=>{const on=drip?`${x.act.per.reduce((t,n)=>t+n,0)} of ${x.a.beds*x.a.linesPerBed} lines`:`${x.act.on} of ${x.act.tot} heads`;return`<tr><td>${esc(x.a.name)}</td><td class="n">${x.act.flow.toFixed(1)}</td><td class="n">${Math.round(x.act.area)}</td><td class="n">${r1(x.act.flow/x.act.area*60)}</td><td>${on}</td>${r.items.length>1?`<td class="n">${Math.round(r.even[k])}%</td>`:''}</tr>`}).join('');
- const J=INJ(),rows=[['Injector',esc(J.name)],['Pump',`${bar} bar`],['Mainline valve',ta?(ta.mainline==='shut'?'Fully shut (tested)':'Part-open, as tested'):rd&&rd.Mainline?`${ML[rd.Mainline]}, as when it drew`:r.v.k==='low'?'Won\'t help — the zone needs more flow (pair it)':'Part-open. Close it down until the out gauge reads the target'],['In gauge (approx.)',rd&&rd['In psi']!=null?`${rd['In psi']} psi when it drew`:`${Math.round(inPsi)} psi`],['Out gauge target',ta&&ta.outPsi?`About ${ta.outPsi} psi (tested)`:rd&&rd['Out psi']!=null?`About ${rd['Out psi']} psi (what worked${rdDay(rd)})`:`${oHi} psi, down to ${oLo} if the draw is slow. Keep it 15–18 psi below the in gauge — at 13 psi or less it doesn't draw`],['Pre-wet',r.prewet?`${Math.round(r.prewet)} min`:'—'],['Inject',`~${Math.round(r.injMin)} min${r.drawSrc==='default'?' (est.)':''}${pl.items.length?`, ${r.level>0?`switch at ${lvl(r.level)}`:'until the drum is empty'}`:''}`],['Flush',r.flush?`${Math.round(r.flush)} min`:'Your normal irrigation straight after'],['This run',`about ${Math.round(r.prewet+r.injMin+r.flush)} min`]];
+ const J=INJ(),rows=[['Injector',r.v.alt?`<b>Swap to the ${esc(r.inj)}</b> (the ${esc(J.name)} is in the loop)`:esc(J.name)],['Pump',`${bar} bar`],['Mainline valve',ta?(ta.mainline==='shut'?'Fully shut (tested)':'Part-open, as tested'):adv?esc(adv.t):rd&&rd.Mainline?`${ML[rd.Mainline]}, as when it drew`:r.v.k==='low'?'Won\'t help — the zone needs more flow (pair it)':'Part-open. Close it down until the out gauge reads the target'],['In gauge (approx.)',rd&&rd['In psi']!=null?`${rd['In psi']} psi when it drew`:`${Math.round(inPsi)} psi`],['Out gauge target',ta&&ta.outPsi?`About ${ta.outPsi} psi (tested)`:adv&&adv.open?`About ${adv.out} psi, opening the mainline up from shut${rd&&rd['Out psi']!=null?` (it drew at ${rd['Out psi']} psi shut${rdDay(rd)})`:''}`:rd&&rd['Out psi']!=null?`About ${rd['Out psi']} psi (what worked${rdDay(rd)})`:`${oHi} psi, down to ${oLo} if the draw is slow. Keep it 15–18 psi below the in gauge — at 13 psi or less it doesn't draw`],['Pre-wet',r.prewet?`${Math.round(r.prewet)} min`:'—'],['Inject',`~${Math.round(r.injMin)} min${r.drawSrc==='default'?' (est.)':''}${pl.items.length?`, ${r.level>0?`switch at ${lvl(r.level)}`:'until the drum is empty'}`:''}`],['Flush',r.flush?`${Math.round(r.flush)} min`:'Your normal irrigation straight after'],['This run',`about ${Math.round(r.prewet+r.injMin+r.flush)} min`]];
  return`<div class="run" style="border-color:${r.col}"><div class="row" style="justify-content:space-between"><h3><span class="sw" style="background:${r.col}"></span>Run ${r.n} · ${r.items.map(x=>esc(x.a.name)).join(' + ')}</h3><span class="verdict t-${r.v.lvl}">${big}</span></div>
-  <div class="row" style="justify-content:space-between;margin-top:6px"><span><b class="flow">${r.flow.toFixed(1)}</b> L/min zone flow</span><span class="sm">${esc(r.v.t)}</span></div>${ta?`<p class="sm" style="margin:6px 0">${esc(ta.testNote||'Setting proven on a real run.')}</p>`:meter(r.flow,type)}
+  <div class="row" style="justify-content:space-between;margin-top:6px"><span><b class="flow">${r.flow.toFixed(1)}</b> L/min zone flow</span><span class="sm">${esc(r.v.t)}</span></div>${ta?`<p class="sm" style="margin:6px 0">${esc(ta.testNote||'Setting proven on a real run.')}</p>`:r.v.alt?'':meter(r.flow,type)}
   <div class="scroll"><table class="sm"><thead><tr><th>Plot</th><th class="n">L/min</th><th class="n">m²</th><th class="n">mm/h</th><th>On</th>${r.items.length>1?'<th class="n">Dose</th>':''}</tr></thead><tbody>${parts}</tbody></table></div>
   ${partners(r)}<dl class="params">${rows.map(([k,v])=>`<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>${recordForm(r,bar)}</div>`}
+/* A mainline-shut reading for this run (on its venturi) says whether to open the mainline, and how far (RP.shutAdvice). */
+function shutAdv(r){const rd=r.v.rd;if(!rd||rd.Mainline!=='shut')return null;return RP.shutAdvice(rd['In psi'],rd['Out psi'],inPsiAt(+rd['Pump bar']||runBar(r.items)))}
 /* "Record what you saw": saves a shed reading for exactly these plots on the injector in the loop (pump_runs). */
 function recordForm(r,bar){const key=r.items.map(i=>i.a.id).join('+'),f=(id,l,ph='')=>`<label class="f">${l}<input type="number" step="any" inputmode="decimal" data-rec="${id}" placeholder="${ph}"></label>`;
- return`<details class="rec" style="margin-top:8px"><summary class="sm"><b>Record what you saw on this run</b></summary><div data-recfor="${esc(key)}" data-bar="${bar}">
-  <p class="sm mute" style="margin:6px 0">Saved against ${esc(r.items.map(i=>i.a.name).join(' + '))} on the ${esc(INJ().name)} at ${bar} bar. The next time you plan this run, the mixer uses it.</p>
+ return`<details class="rec" style="margin-top:8px"><summary class="sm"><b>Record what you saw on this run</b></summary><div data-recfor="${esc(key)}" data-bar="${bar}" data-inj="${esc(r.inj||INJ().name)}">
+  <p class="sm mute" style="margin:6px 0">Saved against ${esc(r.items.map(i=>i.a.name).join(' + '))} on the ${esc(r.inj||INJ().name)} at ${bar} bar. The next time you plan this run, the mixer uses it.</p>
   <div class="fields">${f('in','In gauge (psi)')}${f('out','Out gauge (psi)')}${f('flow','Pump display flow (L/min)','optional')}${f('jl','Jar test: litres drawn','e.g. 1')}${f('js','…in how many seconds','e.g. 50')}
   <label class="f">Mainline valve<select data-rec="main"><option value="">Not noted</option><option value="shut">Fully shut</option><option value="part">Part-open</option><option value="open">Fully open</option></select></label></div>
   <label class="row sm" style="margin:6px 0"><input type="checkbox" data-rec="none"> It didn't draw at all</label>
@@ -394,11 +405,12 @@ function vRun(){const pl=E.plan(),I=S.injector;if(!pl.empty)pl.W.push(...zoneWar
 
 function steps(pl){const I=S.injector,r0=pl.runs[0],T=[];const nm=r=>r.items.map(i=>esc(i.a.name)).join(' + ');
  T.push(`Mix the drum fresh this morning (list above). Switch levels: ${pl.runs.filter(r=>r.level>0).map(r=>`<b>${lvl(r.level)}</b>`).join(', ')||'none — one run'}.`);
- T.push(`Set the EsyBox to <b>${runBar(r0.items)} bar</b>. ${esc(INJ().name)} in the loop.`);
+ T.push(`Set the EsyBox to <b>${runBar(r0.items)} bar</b>. ${r0.inj&&r0.inj!==INJ().name?`Swap the venturi to the <b>${esc(r0.inj)}</b>`:`${esc(INJ().name)} in the loop`}.`);
  T.push(`Open ${nm(r0)}${zoneTxt(r0)}. Pre-wet <b>${Math.round(r0.prewet)} min</b> with the suction valve shut.`);
  pl.runs.forEach((r,i)=>{const nx=pl.runs[i+1];
   const [oLo,oHi]=outTarget(r.items[0].a.type);if(i>0&&runBar(r.items)!==runBar(pl.runs[i-1].items))T.push(`Set the EsyBox to <b>${runBar(r.items)} bar</b> for ${nm(r)}.`);
-  const tr=testedOf(r.items);if(tr&&tr.mainline==='shut')T.push(`Shut the mainline valve fully${tr.outPsi?`. The out gauge should sit about <b>${tr.outPsi} psi</b>`:''} (tested setting).`);else T.push(`Close the mainline valve down until the out gauge reads <b>${oLo}–${oHi} psi</b>${r.items.length>1?' with every plot in this run open':''}. If the draw is slow, close it a little more, but not below ${oLo} psi.`);
+  if(i>0&&r.inj!==pl.runs[i-1].inj)T.push(`Swap the venturi to the <b>${esc(r.inj)}</b> for ${nm(r)}.`);
+  const tr=testedOf(r.items),adv=!tr?shutAdv(r):null;if(adv)T.push(adv.t);else if(tr&&tr.mainline==='shut')T.push(`Shut the mainline valve fully${tr.outPsi?`. The out gauge should sit about <b>${tr.outPsi} psi</b>`:''} (tested setting).`);else T.push(`Close the mainline valve down until the out gauge reads <b>${oLo}–${oHi} psi</b>${r.items.length>1?' with every plot in this run open':''}. If the draw is slow, close it a little more, but not below ${oLo} psi.`);
   T.push(`${i===0?'Open':'Keep'} the suction valve${i===0?'':' open'}${r.throttle?` and close it down to about <b>${r1(r.throttle)} L/min</b>`:''}. Inject <b>${nm(r)}</b> for about <b>${Math.round(r.injMin)} min</b>${nx?` until the drum reads <b>${lvl(r.level)}</b>`:' until the drum is empty'}.`);
   if(nx)T.push(`Open ${nm(nx)}${zoneTxt(nx)} <i>before</i> closing ${nm(r)} so the pump never dead-heads. Stir the drum${pl.items.some(x=>x.p.tags.includes('susp'))?' — the suspension settles':''}.`)});
  T.push(`Suck <b>${I.rinseL} L</b> clean water through, then shut the suction valve.`);
@@ -480,7 +492,7 @@ document.addEventListener('click',async e=>{const t=e.target.closest('button');i
   const today=new Date().toLocaleDateString('en-CA',{timeZone:'Australia/Sydney'});
   const row={Plots:ids,Zones:[...new Set(items.map(a=>a.zoneId).filter(Boolean))],Label:items.map(a=>a.name).join(' + ')+' through the injector',
    'Pump bar':+box.dataset.bar||null,'Flow L/min':n('flow'),'In psi':n('in'),'Out psi':n('out'),'Draw L/min':none?0:Math.round(jl/(js/60)*100)/100,'Jar L':none?null:jl,'Jar s':none?null:js,
-   'Measured on':today,Injector:INJ().name,Mainline:v('main')||null,Notes:v('notes')||null};
+   'Measured on':today,Injector:box.dataset.inj||INJ().name,Mainline:v('main')||null,Notes:v('notes')||null};
   t.disabled=true;msg.textContent='Saving…';
   try{const {error}=await SB.from('pump_runs').insert(row);if(error)throw error;
    window.__FERT.readings=[...RDS(),{...row,'Created at':new Date().toISOString()}];try{localStorage.setItem('fert-readings',JSON.stringify(window.__FERT.readings))}catch(e){}
