@@ -54,9 +54,9 @@ def check(cond, what):
     print(('PASS ' if cond else 'FAIL ') + what)
     if not cond: fails.append(what)
 
-def ctx(browser, w=1280, h=900, nosession=False, zones=None, tables=None):
+def ctx(browser, w=1280, h=900, nosession=False, zones=None, tables=None, seed_data=None):
     c = browser.new_context(viewport={'width': w, 'height': h})
-    c.add_init_script(f"if(window===window.top){{window.__SEED={json.dumps(seed)};window.__ZONES={json.dumps(zones or ZONES)};window.__TABLES={json.dumps(tables or {})};window.__NOSESSION={'true' if nosession else 'false'}}}")
+    c.add_init_script(f"if(window===window.top){{window.__SEED={json.dumps(seed_data or seed)};window.__ZONES={json.dumps(zones or ZONES)};window.__TABLES={json.dumps(tables or {})};window.__NOSESSION={'true' if nosession else 'false'}}}")
     c.route('**/supabase-js@*/**', lambda r: r.fulfill(body=MOCK, content_type='application/javascript'))
     c.route(re.compile(r'https://fonts\.(googleapis|gstatic)\.com/.*'), lambda r: r.abort())
     return c
@@ -189,7 +189,9 @@ with sync_playwright() as pw:
     nr = pg.evaluate("()=>window.top.__TABLES.pump_runs.at(-1)")
     check(nr['Plots'] == ['E', 'H'] and nr['Draw L/min'] == 1 and nr['Injector'] == seed['injector']['active'] and nr['Pump bar'] == 4.8, 'recording a run from the run sheet saves the reading')
     rt = pg.inner_text('#results')
-    check('Drew 1 L/min when you ran it' in rt and 'About 40 psi (what worked' in rt and 'Fully shut, as when it drew' in rt, 'the new reading is used straight away: draw, out gauge and mainline')
+    print('  E+H after reading:', rt[:900].replace('\n', ' | '))
+    check('Drew 1 L/min when you ran it' in rt and 'About 43 psi, opening the mainline up from shut (it drew at 40 psi shut' in rt, 'the new reading is used straight away: draw and out gauge')
+    check('Then open it slowly until the out gauge rises to about 43 psi' in rt, 'a mainline-shut reading (62 in / 40 out, a 22 psi drop) says to open the mainline until the out gauge reads 43')
     check(not errs, f'no page errors with readings ({errs[:3]})')
     c.close()
 
@@ -341,6 +343,45 @@ with sync_playwright() as pw:
     pg.evaluate("()=>{const M=window.__MOCK;M.settings.data.areas[0].beds=15;M.settings.updated_at='zones-tab'}")
     pg.click('#save'); pg.wait_for_selector('#saveforce'); pg.click('#saveforce'); pg.wait_for_function("document.querySelector('#sb').textContent.includes('Saved')")
     check(pg.evaluate('()=>[window.__MOCK.settings.data.injector.rinseL, window.__MOCK.settings.data.areas[0].beds]') == [9, 15], 'Keep mine on the mixer keeps the Zones tab\'s plot changes')
+    c.close()
+
+    # 11. Venturi tests per plot: D didn't draw on the Mazzei but did on the HR, so with the Mazzei in the loop the run says swap
+    MZ = [n['name'] for n in seed['injectors'] if n['name'].startswith('Mazzei')][0]; HR = seed['injector']['active']
+    seed_mz = json.loads(json.dumps(seed)); seed_mz['injector']['active'] = MZ
+    DT = [{'id': 't1', 'Plots': ['D'], 'Injector': MZ, 'Draw L/min': 0, 'Pump bar': 4.8, 'Mainline': 'shut', 'Measured on': '2026-12-12'},
+          {'id': 't2', 'Plots': ['D'], 'Injector': HR, 'Draw L/min': 1.0, 'Pump bar': 4.8, 'In psi': 64, 'Out psi': 40, 'Mainline': 'shut', 'Measured on': '2026-12-12'}]
+    dsel = json.loads(json.dumps(fsel)); dsel['auto'] = False
+    for k in dsel['areas']: dsel['areas'][k].update(on=k == 'D', run=1 if k == 'D' else 0)
+    c = ctx(b, zones=ZONES_FLOW, tables={'pump_settings': [PUMP], 'pump_runs': DT}, seed_data=seed_mz); pg = c.new_page(); errs = []
+    pg.on('pageerror', lambda e: errs.append(str(e)))
+    pg.goto(BASE + '/fertigation.html'); pg.wait_for_selector('h1')
+    pg.evaluate(f"()=>localStorage.setItem('fert-sel',{json.dumps(json.dumps(dsel))})"); pg.reload(); pg.wait_for_selector('h1')
+    rt = pg.inner_text('#results'); print('  D on Mazzei:', rt[:700].replace('\n', ' | '))
+    check('Will run' in rt and 'Swap to the HR VENTURI-5' in rt and 'on the HR VENTURI-5 (20 mm) on 12 Dec' in rt, 'D: the Mazzei didn\'t draw but the HR did, so the run says swap to the HR')
+    check('Then open it slowly until the out gauge rises to about 45 psi' in rt, 'the HR test (64 in / 40 out, mainline shut) says open the mainline until out reads 45')
+    check('Swap the venturi to the <b>HR VENTURI-5 (20 mm)</b>' in pg.evaluate("()=>JSON.stringify(document.body.innerHTML)").replace('\\u003c', '<').replace('\\u003e', '>') or 'Swap the venturi to the HR VENTURI-5' in pg.inner_text('body'), 'the steps say to swap venturis')
+    pl = json.loads(pg.evaluate("()=>{const p=__E.plan();return JSON.stringify({d:p.runs[0].draw,inj:p.runs[0].inj})}"))
+    check(pl == {'d': 1.0, 'inj': HR}, f'the run uses the HR test\'s draw ({pl})')
+    check(not errs, f'no page errors with venturi tests ({errs[:3]})')
+    c.close()
+    # ...and on the Zones tab: the tests show per venturi, and a new one saves for that plot alone
+    c = ctx(b, 390, 844, zones=json.loads(json.dumps(ZONES_FLOW)), tables={'pump_settings': [PUMP], 'pump_runs': json.loads(json.dumps(DT))}); pg = c.new_page(); errs = []
+    pg.on('pageerror', lambda e: errs.append(str(e))); pg.on('dialog', lambda d: d.accept())
+    pg.goto(BASE + '/index.html'); pg.wait_for_selector('#plan')
+    pg.click('nav.tabs button[data-tab="zones"]'); pg.click(f'[data-zedit="{D}"]'); pg.wait_for_timeout(200)
+    pg.click('[data-plot="D"] details summary')
+    vt = pg.inner_text('[data-plot="D"] details'); print('  D venturi tests:', vt[:500].replace('\n', ' | '))
+    check("✗ didn't draw" in vt and '✓ drew 1 L/min' in vt and 'rises to about 45 psi' in vt, 'Zones → Edit shows D\'s tests for each venturi, with the mainline advice')
+    pg.select_option('[data-pt="0|inj"]', MZ); pg.select_option('[data-pt="0|drew"]', 'yes'); pg.fill('[data-pt="0|jl"]', '1'); pg.fill('[data-pt="0|js"]', '75')
+    pg.fill('[data-pt="0|in"]', '50'); pg.fill('[data-pt="0|out"]', '44')
+    pg.click('[data-ptsave="0"]'); pg.wait_for_timeout(400)
+    nr = pg.evaluate("()=>window.top.__TABLES.pump_runs.at(-1)")
+    check(nr['Plots'] == ['D'] and nr['Injector'] == MZ and nr['Draw L/min'] == 0.8 and nr['Mainline'] == 'shut' and nr['Pump bar'] == 4.8, 'a new venturi test saves for D alone on the chosen venturi')
+    vt = pg.inner_text('[data-plot="D"] details')
+    check(vt.index('✓ drew 0.8 L/min') < vt.index("✗ didn't draw"), 'the newest Mazzei test (drew) is listed first, so it counts')
+    check('Mazzei ✓' in vt, 'the summary shows the Mazzei now draws on D')
+    pg.screenshot(path=os.path.join(ROOT, 'tests', 'out_')+'venturi_tests.png', full_page=True)
+    check(not errs, f'no page errors adding a venturi test ({errs[:3]})')
     c.close()
 
     # 6. Not signed in

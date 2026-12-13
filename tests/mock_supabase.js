@@ -33,7 +33,7 @@
       const id = (q.filters.find(f => f[0] === 'id') || [])[1];
       if (q.op === 'select') { const rows = id ? T.filter(r => r.id === id) : T; return { data: q.single ? (rows[0] || null) : rows, error: null }; }
       if (q.op === 'update') { T.filter(r => r.id === id).forEach(r => Object.assign(r, JSON.parse(JSON.stringify(q.payload)))); M.writes.push(q.table); return { data: [], error: null }; }
-      if (q.op === 'insert') { T.push({ id: 'new' + (M.n++), ...JSON.parse(JSON.stringify(q.payload)) }); M.writes.push(q.table); return { data: [], error: null }; }
+      if (q.op === 'insert') { T.push({ id: 'new' + (M.n++), 'Created at': new Date(Date.now() + M.n).toISOString(), ...JSON.parse(JSON.stringify(q.payload)) }); M.writes.push(q.table); return { data: [], error: null }; }
       if (q.op === 'delete') { const i = T.findIndex(r => r.id === id); if (i >= 0) T.splice(i, 1); return { data: [], error: null }; }
     }
     return { data: q.single ? null : [], error: null };

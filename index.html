@@ -1435,19 +1435,55 @@ function plotForm(a, i, ownFlow) {
     ${spec}${flow}
     <div class="small" style="font-weight:600;margin-top:4px">Crop rules <span class="muted" style="font-weight:400">(cautions on the Fertigation tab)</span></div>
     <div class="stack" style="gap:4px">${tags}</div>
-    <details><summary class="small" style="font-weight:600">Shed test for fertigation${a.draw || a.tested ? ` <span class="muted" style="font-weight:400">· ${a.tested ? "tested and drawing" : `draws ${a.draw} L/min`}</span>` : ""}</summary>
-      <div class="stack" style="gap:8px;margin-top:8px">
-        <span class="small muted">What you saw with this plot running on its own. Readings for plots run together go on the Pump card.</span>
-        ${num("Jug-test draw", "draw", "L/min")}${a.type === "drip" ? "" : num("In gauge (mainline shut)", "psiIn", "psi") + num("Out gauge", "psiOut", "psi")}
-        <div class="switchrow"><span><b>Tested and drawing</b><br><span class="small muted">Uses the setting below instead of the estimate when it runs alone</span></span><input type="checkbox" data-pf="${i}|tested"${a.tested ? " checked" : ""} aria-label="Tested and drawing"></div>
-        ${num("Run at pump", "runBar", "bar", 'placeholder="default"')}
-        ${sel("Mainline when injecting", "mainline", [["", "—"], ["shut", "Fully shut"], ["part", "Part-open"]])}
-        ${num("Out gauge when drawing", "outPsi", "psi")}
-        ${txt("Test note", "testNote")}
-      </div></details>
+    ${plotTests(a, i, num, txt, sel)}
     ${txt("Notes", "notes")}
     <div><button type="button" class="plain" data-xdel="${i}">Remove ${esc(a.name)}</button></div>
   </div>`;
+}
+// Venturi tests for one plot on its own: shed readings (pump_runs) with just this plot, one list per venturi.
+// The Fertigation tab uses the newest one for each venturi: which venturi to use, its draw, gauges and mainline.
+const MAIN_TXT = { shut: "mainline shut", part: "mainline part-open", open: "mainline open" };
+function plotReadings(a) { return (state.pumpRuns || []).filter(r => (r.Plots || []).length === 1 && r.Plots[0] === a.id); }
+function testLine(r) {
+  const drew = r["Draw L/min"] == null ? "draw not checked" : Number(r["Draw L/min"]) > 0 ? `✓ drew ${r["Draw L/min"]} L/min${r["Jar L"] && r["Jar s"] ? ` (${r["Jar L"]} L in ${r["Jar s"]} s)` : ""}` : "✗ didn't draw";
+  return [drew, r["Pump bar"] != null ? `${r["Pump bar"]} bar` : "", r["In psi"] != null || r["Out psi"] != null ? `in ${r["In psi"] ?? "?"} / out ${r["Out psi"] ?? "?"} psi` : "",
+    MAIN_TXT[r.Mainline] || "", r["Measured on"] ? fmtDate(r["Measured on"]) : ""].filter(Boolean).join(" · ");
+}
+function plotTests(a, i, num, txt, sel) {
+  const rs = plotReadings(a).sort(RP.newerFirst);
+  const injs = (state.fert?.data?.injectors || []).map(x => x.name), active = state.activeInjector;
+  const byInj = [...new Set([...injs, ...rs.map(r => r.Injector || "Venturi not noted")])].map(n => [n, rs.filter(r => (r.Injector || "Venturi not noted") === n)]).filter(([, l]) => l.length);
+  const newest = byInj.map(([n, l]) => [n, l[0]]);
+  const sumTxt = newest.length ? newest.map(([n, r]) => `${n.split(" ")[0]} ${Number(r["Draw L/min"]) > 0 ? "✓" : r["Draw L/min"] == null ? "?" : "✗"}`).join(" · ") : a.draw ? `draws ${a.draw} L/min` : "";
+  const saved = fertAreas().some(x => x.id === a.id);
+  const advice = r => { if (r.Mainline !== "shut") return ""; const v = RP.shutAdvice(r["In psi"], r["Out psi"], (Number(r["Pump bar"]) || 4.8) * 14.5 - (Number(state.fert?.data?.injector?.filterLossPsi) || 0)); return v ? `<br><span class="small" style="color:var(--ink-2)">→ ${esc(v.t)}</span>` : ""; };
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: FARM_TZ });
+  const f = (k, label, unit, extra = "") => `<div class="switchrow"><span>${label}</span><span class="row" style="gap:6px"><input type="number" step="any" inputmode="decimal" data-pt="${i}|${k}" style="width:80px" ${extra}> ${unit}</span></div>`;
+  const legacy = a.tested ? `<details><summary class="small">Older tested setting</summary><div class="stack" style="gap:8px;margin-top:6px">
+        <div class="switchrow"><span><b>Tested and drawing</b><br><span class="small muted">Wins over the tests above when it runs alone. Untick once you've added a venturi test.</span></span><input type="checkbox" data-pf="${i}|tested" checked aria-label="Tested and drawing"></div>
+        ${num("Run at pump", "runBar", "bar", 'placeholder="default"')}${sel("Mainline when injecting", "mainline", [["", "—"], ["shut", "Fully shut"], ["part", "Part-open"]])}${num("Out gauge when drawing", "outPsi", "psi")}${txt("Test note", "testNote")}</div></details>` : "";
+  return `<details${rs.length ? "" : ""}><summary class="small" style="font-weight:600">Venturi tests${sumTxt ? ` <span class="muted" style="font-weight:400">· ${esc(sumTxt)}</span>` : ""}</summary>
+      <div class="stack" style="gap:8px;margin-top:8px">
+        <span class="small muted">What happened with this plot running on its own, for each venturi. The Fertigation tab uses the newest test for each: it picks a venturi that drew, and uses its draw, gauges and mainline. Tests for plots run together go on the Pump card or the run sheet.</span>
+        ${byInj.map(([n, l]) => `<div><b class="small">${esc(n)}${n === active ? ' <span class="pill" style="padding:2px 8px">in the loop</span>' : ""}</b>${l.map((r, k) => `<div class="between small" style="${k ? "opacity:.6" : ""}"><span>${esc(testLine(r))}${r.Notes ? `<br><span class="muted">${esc(r.Notes)}</span>` : ""}${k ? "" : advice(r)}</span><button type="button" class="plain" data-ptdel="${esc(r.id)}" aria-label="Delete this test">✕</button></div>`).join("")}</div>`).join("") || `<span class="small muted">No tests yet.</span>`}
+        ${saved ? `<div class="small" style="font-weight:600;margin-top:6px">Add a test</div>
+        <label class="field">Venturi <select data-pt="${i}|inj">${injs.map(n => `<option value="${esc(n)}"${n === active ? " selected" : ""}>${esc(n)}</option>`).join("")}</select></label>
+        <label class="field">Did it draw? <select data-pt="${i}|drew"><option value="yes">Yes, it drew</option><option value="no">No, it didn't draw</option></select></label>
+        <div class="switchrow"><span>Jar test<br><span class="small muted">Litres drawn, and how many seconds</span></span><span class="row" style="gap:6px"><input type="number" step="any" inputmode="decimal" data-pt="${i}|jl" style="width:60px" aria-label="Litres"> L in <input type="number" step="1" inputmode="numeric" data-pt="${i}|js" style="width:60px" aria-label="Seconds"> s</span></div>
+        ${f("bar", "Pump setting", "bar", 'value="4.8"')}${f("in", "In gauge", "psi")}${f("out", "Out gauge", "psi")}
+        <label class="field">Mainline valve <select data-pt="${i}|main"><option value="shut">Fully shut</option><option value="part">Part-open</option><option value="open">Fully open</option><option value="">Not noted</option></select></label>
+        <span class="small muted">Tip: take the gauges with the mainline fully shut. From that, the Fertigation tab works out whether to open it, and to what out-gauge reading.</span>
+        <div class="switchrow">Date <input type="date" data-pt="${i}|date" value="${today}"></div>
+        <label class="field">Notes <input data-pt="${i}|notes" maxlength="300"></label>
+        <div><button type="button" data-ptsave="${i}">Save this test</button></div>` : `<span class="small muted">Save the plot first, then add tests.</span>`}
+        ${num("Draw to assume with no test", "draw", "L/min")}
+        ${legacy}
+      </div></details>`;
+}
+async function reloadReadings() {
+  const { data, error } = await sb.from("pump_runs").select("*").order('"Created at"');
+  if (!error) state.pumpRuns = data || [];
+  fertChanged = true;
 }
 function drawPlots() {
   const host = xEditing ? $("xPlot") : $("zPlots");
@@ -1914,6 +1950,27 @@ document.addEventListener("click", async e => {
     zRemoved.push(a.id); zPlots.splice(+d.xdel, 1); zPlotsDirty = true;
     if (xEditing) { await saveXPlot(t, true); return; }
     drawPlots();
+  } else if (d.ptsave != null) {
+    const i = +d.ptsave, a = zPlots[i], v = k => document.querySelector(`[data-pt="${i}|${k}"]`)?.value.trim() ?? "", n = k => v(k) === "" ? null : Number(v(k));
+    const drew = v("drew") === "yes", jl = n("jl"), js = n("js");
+    if (drew && !(jl > 0 && js > 0)) { alert("Enter the jar test (litres and seconds), or pick \"No, it didn't draw\"."); return; }
+    const row = { Plots: [a.id], Zones: a.zoneId && zoneKnown(a.zoneId) ? [a.zoneId] : [], Label: `${a.name} on its own`, Injector: v("inj") || null,
+      "Pump bar": n("bar"), "In psi": n("in"), "Out psi": n("out"), "Draw L/min": drew ? Math.round(jl / (js / 60) * 100) / 100 : 0,
+      "Jar L": drew ? jl : null, "Jar s": drew ? js : null, Mainline: v("main") || null, "Measured on": v("date") || null, Notes: v("notes") || null };
+    if (row["Pump bar"] != null && !(row["Pump bar"] > 0 && row["Pump bar"] <= 10)) { alert("Pump setting must be more than 0 and up to 10 bar."); return; }
+    t.disabled = true;
+    const { error } = await sb.from("pump_runs").insert(row);
+    t.disabled = false;
+    if (error) { alert("Couldn't save the test: " + error.message); return; }
+    await reloadReadings(); drawPlots();
+    document.querySelector(`[data-plot="${a.id}"] details`)?.setAttribute("open", "");
+  } else if (d.ptdel) {
+    if (!confirm("Delete this test?")) return;
+    const { error } = await sb.from("pump_runs").delete().eq("id", d.ptdel);
+    if (error) { alert("Couldn't delete: " + error.message); return; }
+    const open = t.closest("[data-plot]")?.dataset.plot;
+    await reloadReadings(); drawPlots();
+    if (open) document.querySelector(`[data-plot="${open}"] details`)?.setAttribute("open", "");
   } else if (t.id === "xBack") {
     if (zPlotsDirty && !confirm("Leave without saving?")) return;
     xEditing = null; zPlots = []; zPlotsDirty = false; tab = "zones"; render();
