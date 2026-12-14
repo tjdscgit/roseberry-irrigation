@@ -584,8 +584,26 @@ function deviceOffline(kind) {
   return state.devices.some(d => d.Kind === kind && !d.id.startsWith("mock-") && d.Online === false);
 }
 function offlineDevices() {
-  return state.devices.filter(d => !d.id.startsWith("mock-") && d.Online === false)
+  // The pump's power monitor (weak WiFi) shows on the Health tab, not in the status pill.
+  return state.devices.filter(d => !d.id.startsWith("mock-") && d.Online === false && d.id !== "pump")
     .map(d => d.Name || d.Kind || d.id);
+}
+// The pump's power, from its Meross plug via Home Assistant (bridge/pump.py). null when not set up
+// or not heard from for 10 minutes, so an old reading is never shown as live.
+function pumpNow() {
+  const p = state.devices.find(d => d.id === "pump");
+  if (!p || !p.Online || !p["Last seen"] || realNow() - new Date(p["Last seen"]) > 600000) return null;
+  return { watts: p.Raw?.watts, running: !!p.Watering, plugOff: p.Raw?.switch_on === false, feeds: p.Raw?.feeds || ["Rain Bird"] };
+}
+function pumpLine(zone) {
+  const p = pumpNow();
+  if (!p || p.watts == null || (zone && !p.feeds.includes(zone.Controller))) return "";
+  const w = Math.round(p.watts);
+  if (!zone) return p.running
+    ? `<div class="small" style="margin-top:6px"><b>Pump running</b> · ${w} W with no zone on. Fine if you're watering by hand.</div>`
+    : "";
+  return p.running ? `<div class="small" style="opacity:.95;margin-top:8px">Pump running · ${w} W</div>`
+    : `<div class="small" style="opacity:.95;margin-top:8px"><b>Pump not running</b> (${w} W)${p.plugOff ? ": its plug is switched off" : ""}</div>`;
 }
 function programsOn() { const r = bridge()?.Raw; return r?.programs_on ?? Array.isArray(r?.programs); }
 function runningPrograms() { return bridge()?.Raw?.programs || []; }
@@ -771,6 +789,7 @@ function renderToday() {
         : pr ? `<button data-stopprog="${esc(pr.program)}" ${canStop ? "" : "disabled"}>Stop program</button><button class="alt" data-stop="${esc(z.id)}" ${canStop ? "" : "disabled"}>Skip to next zone</button>`
         : `<button data-stop="${esc(z.id)}" ${canStop ? "" : "disabled"}>Stop</button>`}</div>
       ${lostNote}
+      ${pumpLine(z)}
       ${next ?`<div class="small" style="opacity:.9;margin-top:10px">${next}</div>` : ""}
     </section>`);
   }
@@ -784,7 +803,7 @@ function renderToday() {
         <div class="row" style="margin-top:12px"><button data-stopprog="${esc(pr.program)}" ${alive ? "" : "disabled"}>${pr.program.startsWith("quick-") ? "Cancel" : "Stop program"}</button></div></section>`);
     }
   }
-  $("nowCards").innerHTML = cards.join("") || `<section class="card between"><span class="muted">Nothing watering right now</span></section>`;
+  $("nowCards").innerHTML = cards.join("") || `<section class="card"><span class="muted">Nothing watering right now</span>${pumpLine(null)}</section>`;
 
   // Today's plan, from the programs
   const rain = state.weather?.["Rain day mm"];
@@ -1646,7 +1665,7 @@ function renderEvents() {
 
 function renderHealth() {
   $("healthBanners").innerHTML = bannersHtml();
-  const order = ["bridge", "rainbird", "linktap-gw", "ecowitt"];
+  const order = ["bridge", "rainbird", "linktap-gw", "pump", "ecowitt"];
   const rank = d => { const id = d.id.replace(/^mock-/, ""); const i = order.indexOf(id); return i < 0 ? 10 : i; };
   const devs = [...state.devices].sort((a, b) => rank(a) - rank(b) || a.id.localeCompare(b.id));
   $("devices").innerHTML = devs.map(d => {
@@ -1655,6 +1674,10 @@ function renderHealth() {
     if (d.id === "bridge") {
       bits.push(programsOn() ? "programs on" : "programs off");
       if (d.Raw?.version) bits.push("v" + d.Raw.version);
+    }
+    if (d.id === "pump" && d.Online && d.Raw?.watts != null) {
+      bits.push(`${Math.round(d.Raw.watts)} W, ${d.Watering ? "running" : "not running"}`);
+      if (d.Raw.switch_on === false) bits.push("plug switched off");
     }
     if (d["Battery pct"] != null) bits.push(`battery ${d["Battery pct"]}%`);
     if (d.Raw?.rssi_dbm != null) bits.push(`WiFi ${d.Raw.rssi_dbm} dBm (${signalWords(d.Raw.rssi_dbm)})`);

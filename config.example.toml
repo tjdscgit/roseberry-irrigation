@@ -77,6 +77,26 @@ enabled = false
 # The shed PC keeps its own copy of the programs here, so they run with the internet down.
 data_dir = "C:/irrigation/data"
 
+[homeassistant]
+# The pump's power, from its Meross plug through Home Assistant (in VirtualBox on this PC).
+# Watch-only: the bridge reads the watts and never switches the plug. Shows the pump's watts
+# in the app, and alerts if a zone waters with no pump power, or the pump runs with no zone on.
+enabled = false
+url = "http://127.0.0.1:8123"
+# Home Assistant > your name (bottom left) > Security > Long-lived access tokens > Create token.
+token = ""
+power_entity = "sensor.irrigation_pump_power"
+switch_entity = "switch.irrigation_pump"
+poll_seconds = 30
+# At or above this many watts the pump counts as running.
+running_watts = 50
+# A zone watering this many minutes while the pump isn't running: alert.
+no_power_minutes = 3
+# The pump running this long with no zone on (hand valve left open? burst?): alert. 0 = never.
+idle_alert_minutes = 90
+# Controllers whose zones the pump feeds, comma separated.
+pump_controllers = "Rain Bird"
+
 [alerts]
 # Same ntfy setup as the Outback Monitor. A separate topic lets you mute
 # irrigation alerts on their own; reusing the Outback topic also works.

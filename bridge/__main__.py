@@ -22,6 +22,7 @@ from bridge.adapters.mock import MockValveController, MockWeather
 from bridge.alerts import Alerts, LogNotifier, NtfyNotifier
 from bridge.core import ECOWITT, Bridge, check_database
 from bridge.models import LINKTAP, RAIN_BIRD
+from bridge.pump import HomeAssistantPump
 from bridge.store import StoreError, SupabaseStore
 
 logger = logging.getLogger("bridge")
@@ -78,7 +79,9 @@ def build(cfg: config.Config) -> Bridge:
     notifier = (NtfyNotifier(cfg.alerts.ntfy_server, cfg.alerts.ntfy_topic, cfg.alerts.ntfy_token)
                 if cfg.alerts.ntfy_topic else LogNotifier())
     alerts = Alerts(store, notifier)
-    return Bridge(cfg, store, controllers, weather, alerts, pretend=frozenset(pretend))
+    ha = cfg.homeassistant
+    pump = HomeAssistantPump(ha) if ha.enabled and ha.token and ha.power_entity else None
+    return Bridge(cfg, store, controllers, weather, alerts, pretend=frozenset(pretend), pump=pump)
 
 
 async def check_supabase(cfg: config.Config) -> int:
@@ -104,6 +107,8 @@ async def run(cfg: config.Config, run_for: float | None) -> None:
             await ctl.close()
         if bridge.weather:
             await bridge.weather.close()
+        if bridge.pump:
+            await bridge.pump.reader.close()
         await bridge.store.close()
 
 

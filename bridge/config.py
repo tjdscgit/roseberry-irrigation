@@ -101,6 +101,21 @@ class AlertsSection:
 
 
 @dataclass(frozen=True)
+class HomeAssistantSection:
+    # The pump's power, from the Meross plug through Home Assistant. Watch-only: never switches it.
+    enabled: bool = False
+    url: str = "http://127.0.0.1:8123"
+    token: str = secret()             # a long-lived access token made in Home Assistant
+    power_entity: str = "sensor.irrigation_pump_power"
+    switch_entity: str = "switch.irrigation_pump"   # blank = don't read the plug's on/off
+    poll_seconds: int = 30
+    running_watts: int = 50           # at or above this, the pump is running
+    no_power_minutes: int = 3         # a zone on this long with the pump not running: alert
+    idle_alert_minutes: int = 90      # pump running this long with no zone on: alert (0 = never)
+    pump_controllers: str = "Rain Bird"   # controllers whose zones the pump feeds, comma separated
+
+
+@dataclass(frozen=True)
 class Config:
     bridge: BridgeSection = field(default_factory=BridgeSection)
     safety: SafetySection = field(default_factory=SafetySection)
@@ -110,6 +125,7 @@ class Config:
     ecowitt: EcowittSection = field(default_factory=EcowittSection)
     programs: ProgramsSection = field(default_factory=ProgramsSection)
     alerts: AlertsSection = field(default_factory=AlertsSection)
+    homeassistant: HomeAssistantSection = field(default_factory=HomeAssistantSection)
 
     def secrets(self) -> list[str]:
         """Every non-blank secret value, for scrubbing from log output."""
@@ -134,6 +150,8 @@ class Config:
             out.append("linktap.mqtt_password is blank but the real LinkTap is switched on")
         if ew.enabled and not ew.mock and not (ew.application_key and ew.api_key):
             out.append("ecowitt keys are blank but the real Ecowitt is switched on")
+        if self.homeassistant.enabled and not self.homeassistant.token:
+            out.append("homeassistant.token is blank: the pump's power can't be read")
         if not self.alerts.ntfy_topic:
             out.append("alerts.ntfy_topic is blank: no alerts will reach your phone")
         return out
@@ -153,6 +171,10 @@ _RANGES = {
     ("ecowitt", "poll_seconds"): (60, 900),
     ("ecowitt", "store_every_minutes"): (1, 60),
     ("alerts", "watchdog_minutes"): (1, 60),
+    ("homeassistant", "poll_seconds"): (10, 300),
+    ("homeassistant", "running_watts"): (5, 2000),
+    ("homeassistant", "no_power_minutes"): (1, 30),
+    ("homeassistant", "idle_alert_minutes"): (0, 1440),
 }
 
 
