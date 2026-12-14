@@ -238,6 +238,7 @@ The bridge is the program on the shed PC that actually turns water on and off. T
   - Only one copy can run at once; a second copy refuses to start.
   - **Don't restart it, or run anything against the real Rain Bird or LinkTap, without asking Taylor first**, and never while he's not on site.
 - **`config.toml` stays on the shed PC.** It holds the Rain Bird password, LinkTap/MQTT login, the Supabase service key and the ntfy topic/token. It's in `.gitignore` and must never be committed (this repo is public). `config.example.toml` is the blank template; add new settings there with empty values. `logs/`, `data/` and `scratch/` also stay local.
+- **Pump power from Home Assistant** (`bridge/pump.py`, `[homeassistant]` in `config.toml`, off by default). Home Assistant runs in VirtualBox on the shed PC and reads the pump's Meross MSS310 plug; the bridge reads its watts every 30 s, writes the `pump` row in `device_status` (shown on Today and Health) and alerts on "zone watering, no pump power" and "pump running, no zone". Watch-only: never switches the plug. Home Assistant only watches; the app and bridge stay in charge of water (Taylor's decision), so don't add Home Assistant's Rain Bird or LinkTap integrations.
 - **Testing the bridge.** `venv\Scripts\python.exe -m pytest` runs its tests against stand-in controllers; nothing is sent to the real ones.
 
 ## Testing

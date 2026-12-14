@@ -93,6 +93,7 @@ class Bridge:
     def __init__(self, cfg: Config, store: Store, controllers: dict[str, ValveController],
                  weather: WeatherSource | None, alerts: Alerts, *,
                  pretend: frozenset[str] = frozenset(),
+                 pump=None,
                  now: Callable[[], datetime] = utcnow,
                  sleep: Callable[[float], Awaitable[None]] = asyncio.sleep):
         self.cfg = cfg
@@ -106,6 +107,11 @@ class Bridge:
         self.now = now
         self.sleep = sleep
         self.dry_run = cfg.bridge.dry_run
+        # The pump's power (bridge/pump.py): a reader, or None when [homeassistant] is off.
+        self.pump = None
+        if pump is not None:
+            from bridge.pump import PumpWatch
+            self.pump = PumpWatch(self, pump, cfg.homeassistant, now=now)
 
         self.zones: dict[str, Zone] = {}
         self._zones_loaded: datetime | None = None
@@ -965,6 +971,8 @@ class Bridge:
             jobs.append(self._every(self.cfg.ecowitt.poll_seconds, self.weather_tick, "weather"))
         jobs.append(self._every(PROGRAM_TICK_SECONDS, self.scheduler.tick, "programs"))
         jobs.append(self._every(PHONE_CARDS_SECONDS, self.update_phones, "phone cards"))
+        if self.pump:
+            jobs.append(self._every(self.cfg.homeassistant.poll_seconds, self.pump.tick, "pump power"))
         rb = self.cfg.rainbird
         if rb.enabled and not rb.mock and rb.host:
             watch = NetWatch(self.cfg.bridge.log_dir, rb.host)

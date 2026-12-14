@@ -151,3 +151,21 @@ and every 10 minutes it saves one to `weather_readings`, kept indefinitely. Unit
 match the planner: °C, %, m/s, mm, W/m², hPa. A reading more than 30 minutes old
 means the station has stopped uploading, and counts as offline. The daily summary
 and ET0 in `weather_observations` are still made by the planner's own morning job.
+
+## Pump power (Home Assistant)
+
+The pump is plugged into a Meross smart plug (MSS310) that measures its power. Home
+Assistant (in VirtualBox on this PC) reads the plug; the bridge reads the watts from
+Home Assistant every 30 seconds. It never switches the plug. Off until `[homeassistant]`
+in `config.toml` is switched on with an access token (Home Assistant > your name >
+Security > Long-lived access tokens).
+
+- The app shows the pump's watts on the Today tab (with each Rain Bird zone that's
+  watering) and on the Health tab, from the `pump` row in `device_status`.
+- A Rain Bird zone watering for 3 minutes with the pump drawing under 50 W (two
+  readings in a row) sends a critical alert: tripped, unplugged, power cut or plug
+  switched off. It clears when the pump runs again.
+- The pump running for 90 minutes with no zone on sends a warning: a hand valve left
+  open, or a burst pipe. Fine when watering by hand.
+- If the plug or Home Assistant stops answering, the Health tab shows it offline after
+  three missed readings, and your phone hears after 15 minutes. Watering carries on.

@@ -1,7 +1,7 @@
 """Browser tests for the Fertigation tab, with a stand-in for Supabase (tests/mock_supabase.js).
 Run from the repo root:  pip install playwright && python -m playwright install chromium && python tests/test_fertigation.py
 Exits non-zero if anything fails. Golden numbers are in tests/fertigation_golden.json."""
-import json, re, subprocess, time, sys, os, shutil
+import datetime, json, re, subprocess, time, sys, os, shutil
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GOLD = json.load(open(os.path.join(ROOT, 'tests', 'fertigation_golden.json')))
 from playwright.sync_api import sync_playwright
@@ -382,6 +382,40 @@ with sync_playwright() as pw:
     check('Mazzei ✓' in vt, 'the summary shows the Mazzei now draws on D')
     pg.screenshot(path=os.path.join(ROOT, 'tests', 'out_')+'venturi_tests.png', full_page=True)
     check(not errs, f'no page errors adding a venturi test ({errs[:3]})')
+    c.close()
+
+    # 9. Pump power (from Home Assistant via the bridge) on the Today and Health tabs
+    now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    D = '46d6d00d-e1a6-437f-8646-bdda473fa236'
+    def devs(pump_watts, running, watering, switch_on=True):
+        rows = [{'id': 'bridge', 'Kind': 'Bridge', 'Name': 'Irrigation bridge', 'Online': True, 'Last seen': now, 'Updated at': now,
+                 'Raw': {'control': {'Rain Bird': True}, 'runs': [], 'programs_on': True}},
+                {'id': 'rainbird', 'Kind': 'Rain Bird', 'Name': 'Rain Bird', 'Online': True, 'Last seen': now, 'Updated at': now,
+                 'Watering': watering, 'Active zone': D if watering else None, 'Remaining s': 600 if watering else None, 'Raw': {}},
+                {'id': 'pump', 'Kind': 'Pump', 'Name': 'Irrigation pump', 'Online': True, 'Last seen': now, 'Updated at': now,
+                 'Watering': running, 'Raw': {'watts': pump_watts, 'switch_on': switch_on, 'feeds': ['Rain Bird']}}]
+        return rows
+    for label, rows, want in [
+            ('a watering zone shows the pump running', devs(565.3, True, True), 'Pump running · 565 W'),
+            ('a watering zone with no pump power says so', devs(2, False, True, False), 'Pump not running (2 W): its plug is switched off'),
+            ('nothing watering but the pump running is pointed out', devs(560, True, False), 'Pump running · 560 W with no zone on')]:
+        c = ctx(b, 390, 844, zones=ZONES_FLOW, tables={'device_status': rows}); pg = c.new_page(); errs = []
+        pg.on('pageerror', lambda e: errs.append(str(e)))
+        pg.goto(BASE + '/index.html'); pg.wait_for_selector('#nowCards section')
+        now_txt = pg.inner_text('#nowCards'); print('  now:', now_txt.replace('\n', ' | ')[:200])
+        check(want in now_txt.replace('\n', ' '), label)
+        check('offline' not in pg.inner_text('#statusPill').lower(), 'status pill unaffected by the pump')
+        if 'plug' in want: pg.screenshot(path=os.path.join(ROOT, 'tests', 'out_')+'pump_no_power.png')
+        if 'running ·' in want and 'zone on' not in want:
+            pg.screenshot(path=os.path.join(ROOT, 'tests', 'out_')+'pump_running.png')
+            pg.click('nav.tabs button[data-tab="health"]'); pg.wait_for_timeout(200)
+            check('565 W, running' in pg.inner_text('#devices'), 'Health tab lists the pump with its watts')
+        check(not errs, f'no page errors with pump readings ({errs[:3]})')
+        c.close()
+    old = devs(565, True, True); old[2]['Last seen'] = '2026-01-01T00:00:00+00:00'
+    c = ctx(b, 390, 844, zones=ZONES_FLOW, tables={'device_status': old}); pg = c.new_page()
+    pg.goto(BASE + '/index.html'); pg.wait_for_selector('#nowCards section')
+    check('Pump' not in pg.inner_text('#nowCards'), 'an old pump reading is never shown as live')
     c.close()
 
     # 6. Not signed in
