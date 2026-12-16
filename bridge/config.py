@@ -113,6 +113,9 @@ class HomeAssistantSection:
     no_power_minutes: int = 3         # a zone on this long with the pump not running: alert
     idle_alert_minutes: int = 90      # pump running this long with no zone on: alert (0 = never)
     pump_controllers: str = "Rain Bird"   # controllers whose zones the pump feeds, comma separated
+    # Publish the LinkTap gateway's and valves' status to Home Assistant over MQTT (sensors only,
+    # never a switch). Works without `enabled`; needs the real LinkTap (bridge/ha_mqtt.py).
+    share_linktap: bool = False
 
 
 @dataclass(frozen=True)

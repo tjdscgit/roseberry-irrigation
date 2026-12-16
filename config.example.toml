@@ -96,6 +96,11 @@ no_power_minutes = 3
 idle_alert_minutes = 90
 # Controllers whose zones the pump feeds, comma separated.
 pump_controllers = "Rain Bird"
+# Show the LinkTap gateway and valves in Home Assistant: online, watering, flow, battery, signal,
+# last seen. Read-only: sensors only, Home Assistant gets no way to open or close a valve.
+# Uses the Mosquitto broker and login from [linktap]; point Home Assistant's MQTT integration
+# at the same broker and the devices appear by themselves. Works with `enabled` above off.
+share_linktap = false
 
 [alerts]
 # Same ntfy setup as the Outback Monitor. A separate topic lets you mute
