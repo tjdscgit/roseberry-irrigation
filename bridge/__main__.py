@@ -22,6 +22,7 @@ from bridge.adapters.mock import MockValveController, MockWeather
 from bridge.alerts import Alerts, LogNotifier, NtfyNotifier
 from bridge.core import ECOWITT, Bridge, check_database
 from bridge.models import LINKTAP, RAIN_BIRD
+from bridge.ha_mqtt import HomeAssistantLinkTap
 from bridge.pump import HomeAssistantPump
 from bridge.store import StoreError, SupabaseStore
 
@@ -81,7 +82,14 @@ def build(cfg: config.Config) -> Bridge:
     alerts = Alerts(store, notifier)
     ha = cfg.homeassistant
     pump = HomeAssistantPump(ha) if ha.enabled and ha.token and ha.power_entity else None
-    return Bridge(cfg, store, controllers, weather, alerts, pretend=frozenset(pretend), pump=pump)
+    share = None
+    if ha.share_linktap:
+        if LINKTAP in controllers and LINKTAP not in pretend:
+            share = HomeAssistantLinkTap(cfg.linktap)
+        else:
+            logger.warning("homeassistant.share_linktap is on, but the LinkTap is pretend or off: nothing shared")
+    return Bridge(cfg, store, controllers, weather, alerts, pretend=frozenset(pretend), pump=pump,
+                  ha_linktap=share)
 
 
 async def check_supabase(cfg: config.Config) -> int:
@@ -109,6 +117,8 @@ async def run(cfg: config.Config, run_for: float | None) -> None:
             await bridge.weather.close()
         if bridge.pump:
             await bridge.pump.reader.close()
+        if bridge.ha_linktap:
+            await bridge.ha_linktap.close()
         await bridge.store.close()
 
 

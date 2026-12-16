@@ -94,6 +94,7 @@ class Bridge:
                  weather: WeatherSource | None, alerts: Alerts, *,
                  pretend: frozenset[str] = frozenset(),
                  pump=None,
+                 ha_linktap=None,
                  now: Callable[[], datetime] = utcnow,
                  sleep: Callable[[float], Awaitable[None]] = asyncio.sleep):
         self.cfg = cfg
@@ -112,6 +113,9 @@ class Bridge:
         if pump is not None:
             from bridge.pump import PumpWatch
             self.pump = PumpWatch(self, pump, cfg.homeassistant, now=now)
+
+        # Shares the LinkTap's status with Home Assistant, read-only (bridge/ha_mqtt.py), or None.
+        self.ha_linktap = ha_linktap
 
         self.zones: dict[str, Zone] = {}
         self._zones_loaded: datetime | None = None
@@ -672,12 +676,17 @@ class Bridge:
                 if not isinstance(e, DeviceError):
                     log.exception("unexpected error reading %s", name)
                 await self._device_failed(name, e)
+                if name == LINKTAP and self.ha_linktap:
+                    self.ha_linktap.update_offline(self.cfg.linktap.gateway_id)
                 return
         await self._device_ok(name)
         if name == RAIN_BIRD:
             self.rain_delay_days = st.rain_delay_days
         await self._reconcile(name, st)
         await self._write_device(name, st)
+        if name == LINKTAP and self.ha_linktap:
+            self.ha_linktap.update_ok(self.cfg.linktap.gateway_id, st.raw.get("heard_at"),
+                                      st.sub_devices, self._valve_label)
 
     async def _device_failed(self, key: str, err: Exception) -> None:
         self.failures[key] += 1
@@ -860,6 +869,11 @@ class Bridge:
         elif battery is not None and battery >= LOW_BATTERY_PCT + 5:   # a little slack so it doesn't flap
             await self.alerts.clear("low_battery", device=dev, zone=zone_id)
 
+    def _valve_label(self, sub: dict) -> str:
+        """What a LinkTap valve is called on screen: its zone (e.g. "Z13 Nursery")."""
+        zone = self.zone_for_valve(sub["valve"])
+        return zone.name if zone else f"LinkTap valve {sub['valve'].device_id}"
+
     async def heartbeat(self) -> None:
         now = iso(self.now())
         await self._safe(self.store.upsert_device({
@@ -977,6 +991,8 @@ class Bridge:
         if rb.enabled and not rb.mock and rb.host:
             watch = NetWatch(self.cfg.bridge.log_dir, rb.host)
             jobs.append(self._every(60, watch.tick, "network check"))
+        if self.ha_linktap:
+            self.ha_linktap.start()
         tasks = [asyncio.create_task(j) for j in jobs]
         try:
             await asyncio.gather(*tasks)
