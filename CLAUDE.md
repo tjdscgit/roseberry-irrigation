@@ -46,6 +46,10 @@ Taylor asked that the app not feel like two apps with two sets of settings. Ever
 - **Which venturi a run uses** (`ALT()` and `E.verdict` in `fertigation.html`): the injector in the loop, unless its newest reading for exactly those plots didn't draw (or it has none and the estimate isn't "Will draw") and another venturi's newest reading drew. Then the verdict is "Will draw (swap venturi)", the run uses that reading's draw and gauges, `r.inj` names it, and the steps say "Swap the venturi to …". Taylor asked for this on 12 Dec (D drew on the HR but not the Mazzei).
 - **Mainline advice from a mainline-shut reading** (`RP.shutAdvice` in `plots.js`): drop = in − out with the mainline shut (the biggest drop you can get). ≤ 13 psi: won't draw, pair it or raise the pump. Under 22: keep it shut. 22 or more: open slowly until the out gauge reads in − 19 psi. An in gauge pegged at exactly 50 psi is replaced by the inlet worked out from the pump setting. Shown on the run sheet (Mainline valve, Out gauge target, steps) and under each test.
 
+## Alerts on Today
+
+Swiping an alert sideways (touch), or its ✕ (mouse), dismisses it (`dismissAlert` in `index.html`) for every device by setting `Acknowledged at`; dismissed alerts leave Today. Ones about something that's over (`overAndDone`: `program_missed`, `command_failed`) are also closed (`Cleared at`), so the next failure is a new alert. Every other kind stays open and on Health until the bridge clears it: closing one early would make the bridge raise it and message the phone again. While a dismissed critical alert is still open the Today pill says "not fixed yet, see Health". Live status banners (shed PC not checking in, snooze, dry run, pretend device) can't be dismissed.
+
 ## Fertigation tab — how it fits together
 
 - **Origin.** It started as a Claude artifact called "Fertigation Mixer" and was moved into this repo on 9 Dec 2026. That old artifact is no longer the source; edit `fertigation.html` here. Changes made in the artifact don't reach this app.

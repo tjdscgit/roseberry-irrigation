@@ -38,7 +38,7 @@
   }
 }
 * { box-sizing:border-box; }
-html, body { margin:0; background:var(--ground); color:var(--ink); font:15px/1.45 var(--font); }
+html, body { overflow-x:clip; margin:0; background:var(--ground); color:var(--ink); font:15px/1.45 var(--font); }
 body { padding-bottom:calc(72px + env(safe-area-inset-bottom)); }
 .wrap { max-width:640px; margin:0 auto; padding:0 16px; }
 h1 { font-size:26px; font-weight:700; margin:0; }
@@ -77,6 +77,12 @@ header.top { padding:20px 0 4px; }
 .banner.warn { background:var(--warn-tint); color:var(--warn); }
 .banner.info { background:var(--blue-tint); color:var(--blue); }
 .banner button { min-height:34px; margin-left:8px; background:var(--card); color:inherit; }
+
+/* An alert that can be dismissed: swipe it sideways on a phone, or tap its cross. */
+.banner.alert { display:flex; align-items:flex-start; gap:8px; touch-action:pan-y; }
+.banner.alert .msg { flex:1; min-width:0; overflow-wrap:anywhere; }
+.banner.alert button { flex:none; width:44px; min-height:44px; margin:-10px -12px -10px 0; padding:0; background:transparent; font-size:22px; line-height:1; }
+.banner.alert.settle { transition:transform .18s ease-out, opacity .18s ease-out; }
 
 .now { background:var(--blue); color:var(--on-blue); border-radius:16px; padding:18px; margin-top:16px; }
 .now .label { font-size:13px; font-weight:600; letter-spacing:.04em; text-transform:uppercase; opacity:.85; }
@@ -722,7 +728,13 @@ function render() {
   renderHealth();
 }
 
-function bannersHtml() {
+// Alerts about something that's over (a start that failed, a run that was missed): dismissing one closes it,
+// so the next failure shows, and messages the phone, as a new alert.
+// Any other alert stays open until the bridge sees the problem fixed. (Closing one early would make the
+// bridge raise it, and message the phone, all over again.) Dismissed, it leaves Today but stays on Health.
+const overAndDone = a => ["program_missed", "command_failed"].includes(a.Kind);
+
+function bannersHtml(onHealth) {
   const b = bridge(), alive = bridgeAlive(), out = [];
   if (!alive) out.push(`<div class="banner crit"><b>The shed PC isn't checking in</b>${b?.["Last seen"] ? ` (last heard ${ago(b["Last seen"])})` : ""}. Requests wait and then expire. Anything already watering still stops on the controller's own timer.</div>`);
   if (b?.Raw?.dry_run) out.push(`<div class="banner warn">Dry run: nothing is really started or stopped.</div>`);
@@ -735,9 +747,10 @@ function bannersHtml() {
   }
   for (const a of state.alerts) {
     const cls = a.Severity === "critical" ? "crit" : a.Severity === "warning" ? "warn" : "info";
-    const ack = a["Acknowledged at"] ? `<span class="small"> · seen by ${esc(a["Acknowledged by"] || "someone")}</span>`
-      : `<button data-ack="${esc(a.id)}">Seen</button>`;
-    out.push(`<div class="banner ${cls}">${esc(a.Message)} <span class="small">· ${ago(a["Raised at"])}</span>${ack}</div>`);
+    const gone = !!a["Acknowledged at"];
+    if (gone && !onHealth) continue;
+    const can = !gone || overAndDone(a);
+    out.push(`<div class="banner alert ${cls}"${can ? ` data-alert="${esc(a.id)}"` : ""}><div class="msg">${esc(a.Message)} <span class="small">· ${ago(a["Raised at"])}${gone ? ` · dismissed by ${esc(a["Acknowledged by"] || "someone")}` : ""}</span></div>${can ? `<button data-ack="${esc(a.id)}" aria-label="Dismiss this alert" title="Dismiss">✕</button>` : ""}</div>`);
   }
   return out.join("");
 }
@@ -747,14 +760,17 @@ function renderToday() {
   $("todayDate").textContent = new Date(realNow()).toLocaleDateString("en-AU", { timeZone: FARM_TZ, weekday:"long", day:"numeric", month:"long" });
   const alive = bridgeAlive();
   const problems = state.alerts.filter(a => !a["Acknowledged at"]).length + (alive ? 0 : 1);
-  // A device that's offline stays flagged even after its alert has been marked "Seen".
+  // A device that's offline stays flagged even after its alert has been dismissed,
+  // and so does a serious problem that is still going on.
   const down = alive ? offlineDevices() : [];
+  const serious = state.alerts.filter(a => a["Acknowledged at"] && a.Severity === "critical" && !overAndDone(a)).length;
   const pillText = !alive ? "Shed PC not checking in"
     : down.length ? `${down.join(", ")} offline`
-    : problems ? problems + " to look at" : "All systems OK";
-  $("statusPill").className = "pill " + (!alive || down.length ? "bad" : problems ? "warn" : "ok");
+    : problems ? problems + " to look at"
+    : serious ? serious + " not fixed yet, see Health" : "All systems OK";
+  $("statusPill").className = "pill " + (!alive || down.length || (serious && !problems) ? "bad" : problems ? "warn" : "ok");
   $("statusPill").innerHTML = `<span class="dot"></span>${esc(pillText)}`;
-  $("banners").innerHTML = bannersHtml();
+  if (!swipe) $("banners").innerHTML = bannersHtml(false);   // never redraw an alert from under a finger
 
   // Watering now
   const watering = wateringByZone();
@@ -1664,7 +1680,7 @@ function renderEvents() {
 // ---------------------------------------------------------------- health
 
 function renderHealth() {
-  $("healthBanners").innerHTML = bannersHtml();
+  if (!swipe) $("healthBanners").innerHTML = bannersHtml(true);
   const order = ["bridge", "rainbird", "linktap-gw", "pump", "ecowitt"];
   const rank = d => { const id = d.id.replace(/^mock-/, ""); const i = order.indexOf(id); return i < 0 ? 10 : i; };
   const devs = [...state.devices].sort((a, b) => rank(a) - rank(b) || a.id.localeCompare(b.id));
@@ -1757,6 +1773,50 @@ async function request(fields) {
   return true;
 }
 
+// ---------------------------------------------------------------- dismissing alerts
+
+async function dismissAlert(id) {
+  const a = state.alerts.find(x => x.id === id);
+  if (!a) return;
+  const now = new Date(realNow()).toISOString(), set = {};
+  if (!a["Acknowledged at"]) Object.assign(set, { "Acknowledged by": who(), "Acknowledged at": now });
+  if (overAndDone(a)) set["Cleared at"] = now;
+  // Off the screen straight away; load() brings it back if the save didn't work.
+  state.alerts = set["Cleared at"] ? state.alerts.filter(x => x !== a) : state.alerts.map(x => x === a ? { ...a, ...set } : x);
+  render();
+  const { error } = await sb.from("irrigation_alerts").update(set).eq("id", id);
+  if (error) alert("Couldn't dismiss that alert: " + error.message);
+  await load().catch(showError);
+}
+
+// Swiping is for fingers and pens. With a mouse, dragging still selects the text, and the cross dismisses.
+let swipe = null;   // { el, id, x, dx, pointer } while a finger is on an alert
+document.addEventListener("pointerdown", e => {
+  const el = e.target.closest?.("[data-alert]");
+  if (swipe || !el || e.pointerType === "mouse" || e.target.closest("button")) return;
+  swipe = { el, id: el.dataset.alert, x: e.clientX, dx: 0, pointer: e.pointerId };
+  el.classList.remove("settle");
+});
+document.addEventListener("pointermove", e => {
+  if (!swipe || e.pointerId !== swipe.pointer) return;
+  swipe.dx = e.clientX - swipe.x;
+  swipe.el.style.transform = `translateX(${swipe.dx}px)`;
+  swipe.el.style.opacity = Math.max(.2, 1 - Math.abs(swipe.dx) / swipe.el.offsetWidth);
+});
+function endSwipe(e) {
+  if (!swipe || e.pointerId !== swipe.pointer) return;
+  const { el, id, dx } = swipe, w = el.offsetWidth;
+  const away = e.type === "pointerup" && Math.abs(dx) > Math.min(120, w * .3);   // a short swipe springs back
+  el.classList.add("settle");
+  el.style.transform = away ? `translateX(${Math.sign(dx) * w * 1.1}px)` : "";
+  el.style.opacity = away ? 0 : "";
+  if (!away) { swipe = null; return; }
+  swipe.pointer = null;   // hold off redraws until it has slid away
+  setTimeout(() => { swipe = null; dismissAlert(id); }, 180);
+}
+document.addEventListener("pointerup", endSwipe);
+document.addEventListener("pointercancel", endSwipe);   // the page started scrolling instead
+
 document.addEventListener("click", async e => {
   const t = e.target.closest("button");
   if (!t) return;
@@ -1787,10 +1847,7 @@ document.addEventListener("click", async e => {
     await request({ Action: "stop_program", Program: d.stopprog });
   } else if (d.ack) {
     t.disabled = true;
-    const { error } = await sb.from("irrigation_alerts")
-      .update({ "Acknowledged by": who(), "Acknowledged at": new Date(realNow()).toISOString() }).eq("id", d.ack);
-    if (error) alert(error.message);
-    await load();
+    await dismissAlert(d.ack);
   } else if (t.id === "stopAll") {
     if (!confirm("Stop every zone now? Programs under way are stopped too.")) return;
     t.disabled = true;
