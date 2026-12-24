@@ -421,6 +421,61 @@ with sync_playwright() as pw:
     # 6. Not signed in
     c = ctx(b, nosession=True); pg = c.new_page(); pg.goto(BASE + '/fertigation.html'); pg.wait_for_selector('h2')
     check('Sign in first' in pg.inner_text('h2'), 'signed out: asks to sign in on the irrigation app')
+    c.close()
+
+    # 10. Dismissing alerts: swipe on a phone, cross on a PC
+    def al(id, kind, sev, msg, **k):
+        return dict({'id': id, 'Kind': kind, 'Severity': sev, 'Message': msg, 'Raised at': now, 'Cleared at': None,
+                     'Acknowledged at': None, 'Acknowledged by': None}, **k)
+    ALERTS = [al('old', 'program_missed', 'warning', 'Old quick water gave up', **{'Acknowledged at': now, 'Acknowledged by': 'app'}),
+              al('miss', 'program_missed', 'warning', 'Quick water gave up'), al('fail', 'command_failed', 'warning', "Plot D didn't start"),
+              al('stop', 'stop_unconfirmed', 'critical', "Nursery won't stop")]
+    c = b.new_context(viewport={'width': 390, 'height': 844}, has_touch=True, is_mobile=True, device_scale_factor=2)
+    c.add_init_script(f"if(window===window.top){{window.__SEED={json.dumps(seed)};window.__ZONES={json.dumps(ZONES_FLOW)};window.__TABLES={json.dumps({'device_status': devs(0, False, False), 'irrigation_alerts': ALERTS})}}}")
+    c.route('**/supabase-js@*/**', lambda r: r.fulfill(body=MOCK, content_type='application/javascript'))
+    c.route(re.compile(r'https://fonts\.(googleapis|gstatic)\.com/.*'), lambda r: r.abort())
+    pg = c.new_page(); errs = []; pg.on('pageerror', lambda e: errs.append(str(e)))
+    pg.goto(BASE + '/index.html'); pg.wait_for_selector('#banners [data-alert]')
+    cdp = c.new_cdp_session(pg)
+    def swipe(sel, dx, dy=0, shot=None):
+        bx = pg.locator(sel).bounding_box(); x, y = bx['x'] + bx['width'] / 2, bx['y'] + bx['height'] / 2
+        touch = lambda t, pts: cdp.send('Input.dispatchTouchEvent', {'type': t, 'touchPoints': pts})
+        touch('touchStart', [{'x': x, 'y': y}])
+        for i in range(1, 11):
+            touch('touchMove', [{'x': x + dx * i / 10, 'y': y + dy * i / 10}])
+        if shot:
+            pg.evaluate('()=>render()')   # a refresh mid-swipe
+            pg.screenshot(path=os.path.join(ROOT, 'tests', 'out_') + shot)
+        touch('touchEnd', []); pg.wait_for_timeout(500)
+    row = lambda i: pg.evaluate("i=>window.__TABLES.irrigation_alerts.find(a=>a.id===i)", i)
+    today = lambda: pg.inner_text('#banners')
+    pg.screenshot(path=os.path.join(ROOT, 'tests', 'out_') + 'alerts.png')
+    check('Old quick water' not in today() and pg.locator('#banners [data-alert]').count() == 3, 'an alert already marked seen is off Today')
+    swipe('#banners [data-alert="miss"]', 40)
+    check('Quick water gave up' in today() and not row('miss')['Acknowledged at'], 'a short swipe springs back')
+    swipe('#banners [data-alert="miss"]', 0, -200)
+    check('Quick water gave up' in today() and not row('miss')['Acknowledged at'], 'scrolling up over an alert keeps it')
+    pg.evaluate('()=>window.scrollTo(0,0)')
+    swipe('#banners [data-alert="miss"]', 170, shot='alert_swipe.png')
+    check('Quick water gave up' not in today() and row('miss')['Cleared at'], 'swiping right dismisses and closes a missed-run alert')
+    swipe('#banners [data-alert="fail"]', -170)
+    check("didn't start" not in today() and row('fail')['Cleared at'], 'swiping left works too, and closes a failed start so the next one alerts afresh')
+    swipe('#banners [data-alert="stop"]', -170)
+    check("won't stop" not in today() and row('stop')['Acknowledged at'] and not row('stop')['Cleared at'], 'an ongoing problem leaves Today but stays open for the bridge')
+    check('1 not fixed yet' in pg.inner_text('#statusPill'), 'the pill never says OK while a serious problem is still going')
+    pg.evaluate("()=>{const a=window.__TABLES.irrigation_alerts.find(a=>a.id==='stop');a['Cleared at']=a['Raised at'];return load()}")
+    check('All systems OK' in pg.inner_text('#statusPill'), 'the pill goes back to OK once it is fixed')
+    pg.click('nav.tabs button[data-tab="health"]')
+    check('Old quick water' in pg.inner_text('#healthBanners'), 'a dismissed alert that is still open shows on Health')
+    pg.click('#healthBanners [data-ack="old"]'); pg.wait_for_timeout(200)
+    check('Old quick water' not in pg.inner_text('#healthBanners') and row('old')['Cleared at'], 'the cross clears an old one off Health')
+    check(pg.evaluate('()=>document.documentElement.scrollWidth') <= 390, 'no sideways scroll')
+    check(not errs, f'no page errors dismissing alerts ({errs[:3]})')
+    c.close()
+    c = ctx(b, 1000, 700, zones=ZONES_FLOW, tables={'device_status': devs(0, False, False), 'irrigation_alerts': ALERTS}); pg = c.new_page()
+    pg.goto(BASE + '/index.html'); pg.wait_for_selector('#banners [data-alert]')
+    pg.click('#banners [data-ack="miss"]'); pg.wait_for_timeout(200)
+    check('Quick water gave up' not in pg.inner_text('#banners') and pg.locator('#banners [data-alert]').count() == 2, 'on a PC the cross dismisses an alert')
     c.close(); b.close()
 srv.terminate()
 print('\n' + ('ALL PASSED' if not fails else f'{len(fails)} FAILED: {fails}'))
