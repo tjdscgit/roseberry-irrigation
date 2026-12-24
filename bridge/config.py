@@ -102,7 +102,7 @@ class AlertsSection:
 
 @dataclass(frozen=True)
 class HomeAssistantSection:
-    # The pump's power, from the Meross plug through Home Assistant. Watch-only: never switches it.
+    # The pump's power, from the Meross plug through Home Assistant. Watch-only: never switches the pump.
     enabled: bool = False
     url: str = "http://127.0.0.1:8123"
     token: str = secret()             # a long-lived access token made in Home Assistant
@@ -113,6 +113,11 @@ class HomeAssistantSection:
     no_power_minutes: int = 3         # a zone on this long with the pump not running: alert
     idle_alert_minutes: int = 90      # pump running this long with no zone on: alert (0 = never)
     pump_controllers: str = "Rain Bird"   # controllers whose zones the pump feeds, comma separated
+    # The Rain Bird's own plug, turned off and on when it stops answering (bridge/restart.py).
+    # Blank = never. Works without `enabled`; needs the token.
+    rainbird_switch: str = ""
+    rainbird_restart_minutes: int = 10    # no answer for this long: restart it
+    rainbird_restart_gap_minutes: int = 60   # at least this long between restarts
     # Publish the LinkTap gateway's and valves' status to Home Assistant over MQTT (sensors only,
     # never a switch). Works without `enabled`; needs the real LinkTap (bridge/ha_mqtt.py).
     share_linktap: bool = False
@@ -155,6 +160,8 @@ class Config:
             out.append("ecowitt keys are blank but the real Ecowitt is switched on")
         if self.homeassistant.enabled and not self.homeassistant.token:
             out.append("homeassistant.token is blank: the pump's power can't be read")
+        if self.homeassistant.rainbird_switch and not self.homeassistant.token:
+            out.append("homeassistant.token is blank: the Rain Bird can't be restarted at its plug")
         if not self.alerts.ntfy_topic:
             out.append("alerts.ntfy_topic is blank: no alerts will reach your phone")
         return out
@@ -178,6 +185,8 @@ _RANGES = {
     ("homeassistant", "running_watts"): (5, 2000),
     ("homeassistant", "no_power_minutes"): (1, 30),
     ("homeassistant", "idle_alert_minutes"): (0, 1440),
+    ("homeassistant", "rainbird_restart_minutes"): (5, 240),
+    ("homeassistant", "rainbird_restart_gap_minutes"): (30, 1440),
 }
 
 
@@ -217,6 +226,14 @@ def parse(raw: dict) -> Config:
     for name, f in known.items():
         cls = f.default_factory
         sections[name] = _build_section(name, cls, raw.get(name, {}))
+    ha = sections["homeassistant"]
+    if ha.rainbird_switch:
+        if not ha.rainbird_switch.startswith("switch."):
+            raise ConfigError("homeassistant.rainbird_switch should look like switch.rain_bird")
+        # Mixing the two up would switch the pump off whenever the Rain Bird dropped out.
+        if ha.rainbird_switch in (ha.switch_entity, ha.power_entity.replace("sensor.", "switch.", 1)
+                                  .removesuffix("_power")):
+            raise ConfigError("homeassistant.rainbird_switch is the pump's plug; it must be the Rain Bird's own")
     return Config(**sections)
 
 

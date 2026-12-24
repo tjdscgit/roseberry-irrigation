@@ -2,7 +2,8 @@
 
 Writes logs/network.csv: time, then 1/0 per host. When the Rain Bird goes offline,
 the router and extender columns show whether the shed PC's WiFi, the extender or only
-the LNK2 went missing. A diagnostic: nothing reads it but people.
+the LNK2 went missing. A diagnostic: nothing reads the file but people. The router's result also
+tells the bridge not to restart the Rain Bird when it's the WiFi that is down.
 """
 
 from __future__ import annotations
@@ -34,7 +35,8 @@ class NetWatch:
         self.hosts = {**HOSTS, "rainbird": rainbird_host}
         self.path = Path(log_dir) / "network.csv"
 
-    async def tick(self) -> None:
+    async def tick(self) -> dict[str, bool]:
+        """Ping each host once, write the line, and return which answered."""
         results = await asyncio.gather(*(ping(h) for h in self.hosts.values()))
         new = not self.path.exists()
         with self.path.open("a", encoding="utf-8") as fh:
@@ -42,3 +44,4 @@ class NetWatch:
                 fh.write("time," + ",".join(self.hosts) + "\n")
             fh.write(datetime.now().strftime("%Y-%m-%d %H:%M:%S") + ","
                      + ",".join("1" if r else "0" for r in results) + "\n")
+        return dict(zip(self.hosts, results))

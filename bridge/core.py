@@ -94,6 +94,7 @@ class Bridge:
                  weather: WeatherSource | None, alerts: Alerts, *,
                  pretend: frozenset[str] = frozenset(),
                  pump=None,
+                 rainbird_plug=None,
                  ha_linktap=None,
                  now: Callable[[], datetime] = utcnow,
                  sleep: Callable[[float], Awaitable[None]] = asyncio.sleep):
@@ -113,6 +114,13 @@ class Bridge:
         if pump is not None:
             from bridge.pump import PumpWatch
             self.pump = PumpWatch(self, pump, cfg.homeassistant, now=now)
+
+        # Turns the Rain Bird off and on at its plug when it freezes (bridge/restart.py), or None.
+        self.restart = None
+        if rainbird_plug is not None:
+            from bridge.restart import RainBirdRestart
+            self.restart = RainBirdRestart(self, rainbird_plug, cfg.homeassistant, cfg.programs.data_dir,
+                                           now=now, sleep=sleep)
 
         # Shares the LinkTap's status with Home Assistant, read-only (bridge/ha_mqtt.py), or None.
         self.ha_linktap = ha_linktap
@@ -134,6 +142,9 @@ class Bridge:
         keys = list(controllers) + ([ECOWITT] if weather else [])
         self.online = {k: False for k in keys}
         self.failures = {k: 0 for k in keys}
+        self.failing_since: dict[str, datetime] = {}   # first failed poll of the current gap
+        self.last_error: dict[str, Exception] = {}     # ... and what the latest one said
+        self.router_up: bool | None = None             # last network check; None = not known
         # Devices that have answered since start-up; the first answer also closes an
         # offline alert left open by an earlier run of the bridge.
         self._answered: set[str] = set()
@@ -258,6 +269,12 @@ class Bridge:
 
     async def shutdown(self) -> None:
         log.info("shutting down")
+        if self.restart:
+            try:
+                await asyncio.wait_for(self.restart.finish(), timeout=30)
+            except Exception as e:
+                log.error("couldn't turn the Rain Bird's plug back on while shutting down; "
+                          "the next start-up will: %s", e)
         if self.cfg.safety.stop_own_runs_on_shutdown and not self.dry_run:
             # Only the bridge's own runs; the controllers' schedules carry on.
             for run in [r for r in self.runs.values() if r.command_id]:
@@ -690,6 +707,8 @@ class Bridge:
 
     async def _device_failed(self, key: str, err: Exception) -> None:
         self.failures[key] += 1
+        self.failing_since.setdefault(key, self.now())
+        self.last_error[key] = err
         n = self.failures[key]
         log.warning("%s didn't answer (%d in a row): %s", key, n, err)
         if n >= OFFLINE_AFTER and self.online[key]:
@@ -743,6 +762,8 @@ class Bridge:
         was_alerted = self.failures[key] >= self._alert_after(key) or key not in self._answered
         self._answered.add(key)
         self.failures[key] = 0
+        self.failing_since.pop(key, None)
+        self.last_error.pop(key, None)
         self.online[key] = True
         if was_alerted:
             await self.alerts.clear("device_offline", device=self._dev(key),
@@ -990,7 +1011,13 @@ class Bridge:
         rb = self.cfg.rainbird
         if rb.enabled and not rb.mock and rb.host:
             watch = NetWatch(self.cfg.bridge.log_dir, rb.host)
-            jobs.append(self._every(60, watch.tick, "network check"))
+
+            async def check_network() -> None:
+                self.router_up = (await watch.tick())["router"]
+            jobs.append(self._every(60, check_network, "network check"))
+        if self.restart:
+            from bridge.restart import TICK_SECONDS
+            jobs.append(self._every(TICK_SECONDS, self.restart.tick, "Rain Bird restart"))
         if self.ha_linktap:
             self.ha_linktap.start()
         tasks = [asyncio.create_task(j) for j in jobs]

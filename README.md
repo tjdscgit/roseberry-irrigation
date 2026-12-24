@@ -152,6 +152,21 @@ match the planner: °C, %, m/s, mm, W/m², hPa. A reading more than 30 minutes o
 means the station has stopped uploading, and counts as offline. The daily summary
 and ET0 in `weather_observations` are still made by the planner's own morning job.
 
+## Restarting the Rain Bird at its plug
+
+The Rain Bird's WiFi module sometimes freezes. It has its own Meross plug (not the pump's),
+which Home Assistant can switch. Set `rainbird_switch` under `[homeassistant]` in `config.toml`
+to that plug's name in Home Assistant and restart the bridge; blank means off.
+
+- After 10 minutes with no answer, the bridge turns the plug off for 15 seconds and on again.
+- It holds off while a zone's time is still running, when the shed PC can't reach the router,
+  and when the plug is already off or not answering.
+- At least an hour between restarts, and no more than 4 in 24 hours.
+- Your phone hears whether the restart worked. If the plug doesn't confirm it's back on, that
+  is a critical alert and the bridge keeps trying.
+- If the bridge or PC stops with the plug off, the plug is turned on at the next start-up
+  (the note is `data/rainbird_plug.json`).
+
 ## Pump power (Home Assistant)
 
 The pump is plugged into a Meross smart plug (MSS310) that measures its power. Home

@@ -79,7 +79,7 @@ data_dir = "C:/irrigation/data"
 
 [homeassistant]
 # The pump's power, from its Meross plug through Home Assistant (in VirtualBox on this PC).
-# Watch-only: the bridge reads the watts and never switches the plug. Shows the pump's watts
+# Watch-only: the bridge reads the watts and never switches the pump's plug. Shows the pump's watts
 # in the app, and alerts if a zone waters with no pump power, or the pump runs with no zone on.
 enabled = false
 url = "http://127.0.0.1:8123"
@@ -96,6 +96,13 @@ no_power_minutes = 3
 idle_alert_minutes = 90
 # Controllers whose zones the pump feeds, comma separated.
 pump_controllers = "Rain Bird"
+# The Rain Bird's own smart plug. When the Rain Bird gives no answer for this many minutes, the
+# bridge turns the plug off for 15 seconds and on again. It waits for any zone to finish first,
+# leaves a plug that's already off alone, and stops at 4 restarts a day. Blank = never.
+# Must be the Rain Bird's plug, not the pump's.
+rainbird_switch = ""
+rainbird_restart_minutes = 10
+rainbird_restart_gap_minutes = 60
 # Show the LinkTap gateway and valves in Home Assistant: online, watering, flow, battery, signal,
 # last seen. Read-only: sensors only, Home Assistant gets no way to open or close a valve.
 # Uses the Mosquitto broker and login from [linktap]; point Home Assistant's MQTT integration
