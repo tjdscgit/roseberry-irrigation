@@ -3,6 +3,7 @@ tests/out_*.png
 
 # Secrets: config.toml holds passwords and keys. Only config.example.toml is committed.
 config.toml
+config.toml.bak*
 .env
 .env.*
 
