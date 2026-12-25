@@ -24,6 +24,7 @@ from bridge.core import ECOWITT, Bridge, check_database
 from bridge.models import LINKTAP, RAIN_BIRD
 from bridge.ha_mqtt import HomeAssistantLinkTap
 from bridge.pump import HomeAssistantPump
+from bridge.restart import HomeAssistantPlug
 from bridge.store import StoreError, SupabaseStore
 
 logger = logging.getLogger("bridge")
@@ -82,6 +83,12 @@ def build(cfg: config.Config) -> Bridge:
     alerts = Alerts(store, notifier)
     ha = cfg.homeassistant
     pump = HomeAssistantPump(ha) if ha.enabled and ha.token and ha.power_entity else None
+    plug = None
+    if ha.rainbird_switch and ha.token:
+        if RAIN_BIRD in controllers and RAIN_BIRD not in pretend:
+            plug = HomeAssistantPlug(ha)
+        else:
+            logger.warning("homeassistant.rainbird_switch is set, but the Rain Bird is pretend or off: not used")
     share = None
     if ha.share_linktap:
         if LINKTAP in controllers and LINKTAP not in pretend:
@@ -89,7 +96,7 @@ def build(cfg: config.Config) -> Bridge:
         else:
             logger.warning("homeassistant.share_linktap is on, but the LinkTap is pretend or off: nothing shared")
     return Bridge(cfg, store, controllers, weather, alerts, pretend=frozenset(pretend), pump=pump,
-                  ha_linktap=share)
+                  rainbird_plug=plug, ha_linktap=share)
 
 
 async def check_supabase(cfg: config.Config) -> int:
@@ -117,6 +124,8 @@ async def run(cfg: config.Config, run_for: float | None) -> None:
             await bridge.weather.close()
         if bridge.pump:
             await bridge.pump.reader.close()
+        if bridge.restart:
+            await bridge.restart.plug.close()
         if bridge.ha_linktap:
             await bridge.ha_linktap.close()
         await bridge.store.close()

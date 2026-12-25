@@ -17,3 +17,6 @@ __pycache__/
 *.pyc
 .pytest_cache/
 android/out/
+
+# Tests run on Linux write the default data_dir here; a "C:" path would break a Windows checkout
+/C:/
