@@ -50,6 +50,10 @@ Taylor asked that the app not feel like two apps with two sets of settings. Ever
 
 Swiping an alert sideways (touch), or its ✕ (mouse), dismisses it (`dismissAlert` in `index.html`) for every device by setting `Acknowledged at`; dismissed alerts leave Today. Ones about something that's over (`overAndDone`: `program_missed`, `command_failed`) are also closed (`Cleared at`), so the next failure is a new alert. Every other kind stays open and on Health until the bridge clears it: closing one early would make the bridge raise it and message the phone again. While a dismissed critical alert is still open the Today pill says "not fixed yet, see Health". Live status banners (shed PC not checking in, snooze, dry run, pretend device) can't be dismissed.
 
+## Which device isn't answering
+
+Taylor wants every message to name the device to go and check (29 Dec 2026). A request goes phone → internet → shed PC → Rain Bird or LinkTap. `stuckAt()` in `index.html` works out where it's stuck: this phone (reads failing), the shed PC (`bridgeAlive()` false, or a `pending` request nobody picked up), or the controller (request `sent`, or `pending` behind one that is). A `sent` request proves the shed PC has it, so never blame the PC for it; the Rain Bird's `Online` flag lags by minutes. `plain()` turns the bridge's technical errors into plain words, and the bridge's own alerts use `RAINBIRD_SILENT` (`bridge/core.py`). With the shed PC quiet, other devices show "Not known".
+
 ## Fertigation tab — how it fits together
 
 - **Origin.** It started as a Claude artifact called "Fertigation Mixer" and was moved into this repo on 9 Dec 2026. That old artifact is no longer the source; edit `fertigation.html` here. Changes made in the artifact don't reach this app.
