@@ -476,7 +476,52 @@ with sync_playwright() as pw:
     pg.goto(BASE + '/index.html'); pg.wait_for_selector('#banners [data-alert]')
     pg.click('#banners [data-ack="miss"]'); pg.wait_for_timeout(200)
     check('Quick water gave up' not in pg.inner_text('#banners') and pg.locator('#banners [data-alert]').count() == 2, 'on a PC the cross dismisses an alert')
-    c.close(); b.close()
+    c.close()
+
+    # 11. A request that's stuck says which device to go and check: the phone, the shed PC or the Rain Bird
+    def stuck(status, rainbird=True, pc_quiet_s=0, ahead=False, offline_phone=False, wait=70, shot=None, result=None):
+        t0 = datetime.datetime.now(datetime.timezone.utc); iso = lambda s: (t0 + datetime.timedelta(seconds=s)).isoformat()
+        cmd = lambda id, st, zone=D, at=0, **k: dict({'id': id, 'Action': 'stop', 'Zone': zone, 'Status': st, 'Result': None, 'Requested at': iso(at), 'Requested by': 'app'}, **k)
+        d = devs(652, True, True); d[1]['Online'] = rainbird
+        d[0]['Last seen'] = iso(-pc_quiet_s) if pc_quiet_s else iso(wait)
+        if not rainbird: d[1]['Error'] = 'no answer to the station check after 3 tries (TimeoutError: )'
+        cmds = [cmd('me', status)] + ([cmd('first', 'sent', at=-20)] if ahead else []) + [
+            cmd('run', 'running', at=-60, Action='start', Minutes=20, **{'Started at': iso(-60)})]
+        al1 = [] if rainbird else [al('off', 'device_offline', 'warning', "Rain Bird is offline: No answer 6 times in a row (no answer to the station check after 3 tries (TimeoutError: )). Runs can't be started until it's back.")]
+        c = ctx(b, 390, 844, zones=ZONES_FLOW, tables={'device_status': d, 'irrigation_commands': cmds, 'irrigation_alerts': al1}); pg = c.new_page()
+        pg.on('pageerror', lambda e: fails.append('page error: ' + str(e)))
+        pg.clock.install(time=t0)
+        pg.goto(BASE + '/index.html'); pg.wait_for_selector('#nowCards section')
+        if offline_phone: pg.evaluate("()=>{const f=sb.from;sb.from=t=>{const q=f(t),x={};for(const k in q)x[k]=k==='then'?(r=>r({data:null,error:{message:'Failed to fetch'}})):()=>x;return x}}")
+        pg.evaluate("()=>{watchRequest('me','Stopping Plot D')}")
+        pg.clock.run_for(wait * 1000); pg.wait_for_timeout(50)
+        if result:
+            pg.evaluate("r=>Object.assign(window.__TABLES.irrigation_commands.find(c=>c.id==='me'),{Status:'failed',Result:r})", result)
+            pg.clock.run_for(6000); pg.wait_for_timeout(50)
+        pg.evaluate('()=>render()')
+        out = {'busy': pg.inner_text('#busyText'), 'now': pg.inner_text('#nowCards'), 'pill': pg.inner_text('#statusPill'), 'banners': pg.inner_text('#banners')}
+        if shot: pg.screenshot(path=os.path.join(ROOT, 'tests', 'out_') + shot)
+        pg.evaluate("()=>document.querySelector('nav.tabs button[data-tab=\"health\"]').click()"); out['health'] = pg.inner_text('#devices')
+        if shot: pg.screenshot(path=os.path.join(ROOT, 'tests', 'out_') + 'health_' + shot)
+        check(pg.evaluate('()=>document.documentElement.scrollWidth') <= 390, 'no sideways scroll')
+        c.close(); print('  ' + out['busy']); return out
+    o = stuck('sent', shot='stuck_rainbird.png')      # what happened on 29 Dec: the Rain Bird still marked online
+    check("the Rain Bird hasn't confirmed it. The shed PC is working" in o['busy'] and 'answer from the shed PC' not in o['busy'], 'a slow stop points at the Rain Bird, not the shed PC')
+    check('Stop not confirmed: the Rain Bird' in o['now'], 'the Watering now card says so too')
+    o = stuck('sent', rainbird=False, wait=30, shot='stuck_rainbird_offline.png')
+    check("the Rain Bird isn't answering. The shed PC is working" in o['busy'], 'a Rain Bird marked offline is named')
+    check('Rain Bird not answering' in o['pill'] and "Rain Bird isn't answering the shed PC" in o['banners'], 'pill and alert name the Rain Bird')
+    check('TimeoutError' not in o['banners'] + o['health'] and 'Not answering' in o['health'], 'no technical wording on Today or Health')
+    o = stuck('sent', wait=5); check('telling the Rain Bird' in o['busy'], 'the first few seconds are not called a fault')
+    o = stuck('pending', pc_quiet_s=400, shot='stuck_pc.png')
+    check("the shed PC isn't answering" in o['busy'] and 'Rain Bird' not in o['busy'], 'a shed PC that has gone quiet is named')
+    check('Not known' in o['health'], 'with the shed PC quiet, the Rain Bird is not known rather than OK')
+    o = stuck('pending', ahead=True); check("the Rain Bird hasn't confirmed it" in o['busy'], 'a request queued behind a stuck one points at the Rain Bird')
+    o = stuck('pending'); check("the shed PC hasn't picked this up yet" in o['busy'], 'a request nobody picked up points at the shed PC')
+    o = stuck('sent', offline_phone=True, wait=30); check("this phone can't reach the internet" in o['busy'], 'a phone with no signal says it is the phone')
+    o = stuck('sent', wait=90, result="couldn't reach the Rain Bird to stop Z4 — Plot D")
+    check(o['busy'].startswith("✗ couldn't reach the Rain Bird"), 'the final answer still shows after more than a minute')
+    b.close()
 srv.terminate()
 print('\n' + ('ALL PASSED' if not fails else f'{len(fails)} FAILED: {fails}'))
 sys.exit(1 if fails else 0)

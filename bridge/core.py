@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from bridge import __version__, safety
-from bridge.adapters.base import DeviceError, DeviceWarmingUp, ValveController, WeatherSource
+from bridge.adapters.base import DeviceError, DeviceOffline, DeviceWarmingUp, ValveController, WeatherSource
 from bridge.alerts import Alerts, ping_watchdog
 from bridge.config import Config, ConfigError
 from bridge.netwatch import NetWatch
@@ -80,6 +80,15 @@ class Run:
 def _clock(dt: datetime) -> str:
     """'9:21 am' in farm time."""
     return dt.astimezone(FARM_TZ).strftime("%I:%M %p").lstrip("0").lower()
+
+
+def _silent(name: str, e: Exception) -> bool:
+    """The Rain Bird itself gave no answer. (LinkTap's errors already say what's wrong, and
+    can be the shed PC's own Mosquitto rather than the gateway.)"""
+    return name == RAIN_BIRD and isinstance(e, DeviceOffline)
+
+
+RAINBIRD_SILENT = "The Rain Bird isn't answering the shed PC. Check the Rain Bird's screen is on, and its WiFi."
 
 
 def _num(value) -> float | None:
@@ -369,8 +378,12 @@ class Bridge:
             try:
                 await ctl.start(valve, minutes)   # rule 2: the device gets the duration too
             except DeviceError as e:
-                await self._finish(cid, "failed", f"{name} refused the start: {e}")
-                await self.alerts.raise_("command_failed", f"{zone.name} didn't start", str(e),
+                silent = _silent(name, e)
+                log.warning("start %s: %s", label, e)
+                await self._finish(cid, "failed", f"the {name} isn't answering, so the start didn't get through"
+                                   if silent else f"{name} refused the start: {e}")
+                await self.alerts.raise_("command_failed", f"{zone.name} didn't start",
+                                         RAINBIRD_SILENT if silent else str(e),
                                          device=self._dev(name), zone=zone.id, command=cid)
                 return
             started = await self._verify(name, lambda st: valve in st.watering)
@@ -421,7 +434,7 @@ class Bridge:
             await self._finish(cid, "failed", f"couldn't reach the {zone.valve.controller} to stop {zone.name}; "
                                               "it still turns off on the controller's own timer; still retrying")
         else:
-            await self._finish(cid, "failed", f"stop sent but {zone.name} still shows watering; still retrying")
+            await self._finish(cid, "failed", f"stop sent, but the {zone.valve.controller} still shows watering on {zone.name}; still retrying")
 
     async def _cmd_stop_all(self, c: dict) -> None:
         cid = c["id"]
@@ -721,8 +734,9 @@ class Bridge:
                 "id": self._dev(key), "Kind": key, "Online": False, "Error": str(err)[:300],
                 "Updated at": iso(self.now())}), f"mark {key} offline")
         if n == self._alert_after(key):
-            await self.alerts.raise_("device_offline", f"{key} is offline",
-                                     f"No answer {n} times in a row ({err}). Runs can't be started until it's back.",
+            why = RAINBIRD_SILENT if _silent(key, err) else f"No answer {n} times in a row ({err})."
+            after = "Runs can't be started until it's back." if key in self.controllers else "Watering still works."
+            await self.alerts.raise_("device_offline", f"{key} is offline", f"{why} {after}",
                                      device=self._dev(key))
         if key in self.controllers:
             await self._end_overdue_unreachable(key)

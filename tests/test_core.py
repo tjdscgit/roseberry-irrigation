@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from bridge import config
+from bridge.adapters.base import DeviceOffline
 from bridge.adapters.mock import MockValveController, MockWeather
 from bridge.alerts import Alerts
 from bridge.core import ECOWITT, Bridge
@@ -564,7 +565,7 @@ async def test_stop_the_controller_ignores_still_says_wont_stop(rig):
     rig.rb.ignore_stop = True
     cid = rig.request("stop", "z3")
     await rig.run_commands()
-    assert "still shows watering" in rig.cmd(cid)["Result"]
+    assert "the Rain Bird still shows watering" in rig.cmd(cid)["Result"]
     [a] = [a for a in rig.store.open_alerts() if a["Kind"] == "stop_unconfirmed"]
     assert "won't stop" in a["Message"]
 
@@ -582,3 +583,17 @@ async def test_run_is_assumed_finished_once_its_time_is_up_while_offline(rig):
     assert rig.cmd(cid)["Status"] == "done" and "assumed finished" in rig.cmd(cid)["Result"]
     assert rig.store.devices["rainbird"]["Watering"] is False
     assert rig.store.events[0]["Minutes"] == 10.0
+
+
+async def test_a_rain_bird_that_doesnt_answer_is_named_in_plain_words(rig, monkeypatch):
+    async def silent(valve, minutes):
+        raise DeviceOffline("no answer to start station 6 after 3 tries (TimeoutError: )")
+    monkeypatch.setattr(rig.rb, "start", silent)
+    cid = rig.request("start", "z3", Minutes=10)
+    await rig.run_commands()
+    assert rig.cmd(cid)["Result"] == "the Rain Bird isn't answering, so the start didn't get through"
+    rig.rb.offline = True
+    for _ in range(3):
+        await rig.bridge.poll(RAIN_BIRD)
+    said = [a["Message"] for a in rig.store.open_alerts()]
+    assert len(said) == 2 and all("isn't answering the shed PC" in m and "tries" not in m for m in said)

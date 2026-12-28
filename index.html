@@ -594,6 +594,56 @@ function offlineDevices() {
   return state.devices.filter(d => !d.id.startsWith("mock-") && d.Online === false && d.id !== "pump")
     .map(d => d.Name || d.Kind || d.id);
 }
+// ---- Which device to go and look at. Phone -> internet -> shed PC -> Rain Bird or LinkTap: a request can
+// get stuck at any of them, so every message names the one that isn't answering.
+const CHECK = { "Rain Bird": "Check the Rain Bird's screen is on, and its WiFi.",
+                "LinkTap": "Check the LinkTap gateway's power and network." };
+const CHECK_PC = "Check the shed PC is on and the farm's internet is up.";
+const SLOW_MS = 20000;   // a controller that's answering normally confirms well inside this
+
+// The bridge's technical wording ("no answer to the station check after 3 tries (TimeoutError: )") in plain words.
+function plain(text) {
+  return String(text ?? "")
+    .replace(/^Rain Bird is offline: No answer \d+ times in a row \(no answer to .*\)\. Runs can't be started until it's back\.$/,
+      `Rain Bird isn't answering the shed PC. ${CHECK["Rain Bird"]} Runs can't start until it's back.`)
+    .replace(/^Rain Bird refused the start: no answer to .* after \d+ tries \(.*\)$/, "the Rain Bird isn't answering, so the start didn't get through")
+    .replace(/no answer to .* after \d+ tries \(.*\)$/, "the Rain Bird isn't answering the shed PC");
+}
+
+// The controllers a request needs, as names.
+function controllersFor(c) {
+  const steps = p => (p?.Steps || []).map(s => s.zone);
+  const live = pid => runningPrograms().filter(p => !pid || p.program === pid).map(p => p.zone);
+  const ids = c.Zone ? [c.Zone] : c.Action === "run_queue" ? steps(c)
+    : c.Action === "run_program" ? steps(state.programs.find(p => p.id === c.Program))
+    : c.Action === "stop_program" ? live(c.Program) : c.Action === "snooze" ? live()
+    : c.Action === "stop_all" ? Object.keys(wateringByZone()) : [];
+  const names = c.Action === "rain_delay" ? ["Rain Bird"] : ids.map(id => state.zones.find(z => z.id === id)?.Controller);
+  return [...new Set(names.filter(Boolean))];
+}
+
+// Where an unfinished request is stuck: { text, bad }. `waited` is ms since it was asked for.
+function stuckAt(c, waited) {
+  if (!bridgeAlive()) {
+    const keeps = ["stop", "stop_all", "stop_program", "snooze"].includes(c.Action);
+    return { bad: true, text: `the shed PC isn't answering. ${CHECK_PC} ${keeps ? "This will happen when it's back." : "This request expires if it isn't back soon."}` };
+  }
+  let on = c;
+  if (c.Status === "pending") {
+    // The bridge takes requests one at a time, so an earlier one waiting on a controller holds this one up.
+    on = state.commands.find(x => x.id !== c.id && x.Status === "sent" && !x["Program run"] && realNow() - new Date(x["Requested at"]) < 600000);
+    if (!on) return waited < SLOW_MS ? { text: "waiting for the shed PC…" }
+      : { bad: waited > 60000, text: `the shed PC hasn't picked this up yet (it last checked in ${ago(bridge()["Last seen"])}).${waited > 60000 ? " " + CHECK_PC : ""}` };
+  }
+  const all = controllersFor(on), quiet = all.filter(deviceOffline), names = quiet.length ? quiet : all;
+  const who = names.length ? "the " + names.join(" or ") : "the controller";
+  if (waited < SLOW_MS) return { text: on === c ? `telling ${who}…` : `waiting for ${who} to answer an earlier request…` };
+  const check = names.length === 1 && CHECK[names[0]] ? " " + CHECK[names[0]] : "";
+  if (quiet.length || waited > 60000)
+    return { bad: true, text: `${who} ${quiet.length ? "isn't answering" : "hasn't confirmed it"}. The shed PC is working and still trying.${check}` };
+  return { text: `${who} is slow to answer. The shed PC is working and still trying…` };
+}
+
 // The pump's power, from its Meross plug via Home Assistant (bridge/pump.py). null when not set up
 // or not heard from for 10 minutes, so an old reading is never shown as live.
 function pumpNow() {
@@ -736,7 +786,7 @@ const overAndDone = a => ["program_missed", "command_failed"].includes(a.Kind);
 
 function bannersHtml(onHealth) {
   const b = bridge(), alive = bridgeAlive(), out = [];
-  if (!alive) out.push(`<div class="banner crit"><b>The shed PC isn't checking in</b>${b?.["Last seen"] ? ` (last heard ${ago(b["Last seen"])})` : ""}. Requests wait and then expire. Anything already watering still stops on the controller's own timer.</div>`);
+  if (!alive) out.push(`<div class="banner crit"><b>The shed PC isn't checking in</b>${b?.["Last seen"] ? ` (last heard ${ago(b["Last seen"])})` : ""}. ${CHECK_PC} Until it's back, the Rain Bird and LinkTap can't be seen from here. Requests wait and then expire. Anything already watering still stops on the controller's own timer.</div>`);
   if (b?.Raw?.dry_run) out.push(`<div class="banner warn">Dry run: nothing is really started or stopped.</div>`);
   for (const p of b?.Raw?.pretend || []) out.push(`<div class="banner info">${esc(p)} is a pretend device.</div>`);
   const sn = b?.Raw?.snooze;
@@ -750,7 +800,7 @@ function bannersHtml(onHealth) {
     const gone = !!a["Acknowledged at"];
     if (gone && !onHealth) continue;
     const can = !gone || overAndDone(a);
-    out.push(`<div class="banner alert ${cls}"${can ? ` data-alert="${esc(a.id)}"` : ""}><div class="msg">${esc(a.Message)} <span class="small">· ${ago(a["Raised at"])}${gone ? ` · dismissed by ${esc(a["Acknowledged by"] || "someone")}` : ""}</span></div>${can ? `<button data-ack="${esc(a.id)}" aria-label="Dismiss this alert" title="Dismiss">✕</button>` : ""}</div>`);
+    out.push(`<div class="banner alert ${cls}"${can ? ` data-alert="${esc(a.id)}"` : ""}><div class="msg">${esc(plain(a.Message))} <span class="small">· ${ago(a["Raised at"])}${gone ? ` · dismissed by ${esc(a["Acknowledged by"] || "someone")}` : ""}</span></div>${can ? `<button data-ack="${esc(a.id)}" aria-label="Dismiss this alert" title="Dismiss">✕</button>` : ""}</div>`);
   }
   return out.join("");
 }
@@ -765,7 +815,7 @@ function renderToday() {
   const down = alive ? offlineDevices() : [];
   const serious = state.alerts.filter(a => a["Acknowledged at"] && a.Severity === "critical" && !overAndDone(a)).length;
   const pillText = !alive ? "Shed PC not checking in"
-    : down.length ? `${down.join(", ")} offline`
+    : down.length ? `${down.join(", ")} not answering`
     : problems ? problems + " to look at"
     : serious ? serious + " not fixed yet, see Health" : "All systems OK";
   $("statusPill").className = "pill " + (!alive || down.length || (serious && !problems) ? "bad" : problems ? "warn" : "ok");
@@ -787,11 +837,13 @@ function renderToday() {
     const ctx = pr ? `${esc(pr.name)} · zone ${pr.step} of ${pr.of}` : by && by !== "program" ? esc(by) : "Started from the app";
     const next = pr?.next?.length ? `Next: ${pr.next.slice(0, 2).map(n => `${esc(shortZone(n.zone))} ${n.minutes} min`).join(", ")}${pr.next.length > 2 ? `, then ${pr.next.length - 2} more` : ""}` : "";
     const canStop = alive && controllable(z.Controller);
-    const isStopping = stopping(z.id);
+    const stopCmd = stopping(z.id), isStopping = !!stopCmd;
+    const stopWait = stopCmd ? realNow() - new Date(stopCmd["Requested at"]) : 0;
+    const stopNote = stopWait > SLOW_MS && !(alive && deviceOffline(z.Controller)) ? `<div class="small" style="opacity:.95;margin-top:10px">Stop not confirmed: ${esc(stuckAt(stopCmd, stopWait).text)}</div>` : "";
     // Controller not answering: the timer can't be trusted, but its own timer still ends the run.
     const lost = deviceOffline(z.Controller);
     const endsAt = c?.["Started at"] && c?.Minutes ? new Date(new Date(c["Started at"]).getTime() + c.Minutes * 60000) : null;
-    const lostNote = lost ? `<div class="small" style="opacity:.95;margin-top:10px"><b>${esc(z.Controller)} offline – can't confirm.</b> It still turns this zone off by itself${endsAt ? ` at about ${fmtTime(endsAt.toISOString())}` : " when its run time ends"}.</div>` : "";
+    const lostNote = lost ? `<div class="small" style="opacity:.95;margin-top:10px"><b>The ${esc(z.Controller)} isn't answering${alive ? " the shed PC" : ""}, so this can't be confirmed.</b> It still turns this zone off by itself${endsAt ? ` at about ${fmtTime(endsAt.toISOString())}` : " when its run time ends"}.</div>` : "";
     cards.push(`<section class="now">
       <div class="between"><span class="label">Watering now</span><span class="small" style="opacity:.9">${ctx}</span></div>
       <div class="between" style="align-items:flex-end;margin-top:10px">
@@ -804,7 +856,7 @@ function renderToday() {
       <div class="row">${isStopping ? `<span class="pill">Stopping…</span>`
         : pr ? `<button data-stopprog="${esc(pr.program)}" ${canStop ? "" : "disabled"}>Stop program</button><button class="alt" data-stop="${esc(z.id)}" ${canStop ? "" : "disabled"}>Skip to next zone</button>`
         : `<button data-stop="${esc(z.id)}" ${canStop ? "" : "disabled"}>Stop</button>`}</div>
-      ${lostNote}
+      ${stopNote}${lostNote}
       ${pumpLine(z)}
       ${next ?`<div class="small" style="opacity:.9;margin-top:10px">${next}</div>` : ""}
     </section>`);
@@ -881,7 +933,8 @@ function renderToday() {
   sum.push(line("Shed PC (bridge)", alive, alive ? "OK · " + ago(b["Last seen"]) : "not checking in"));
   for (const d of state.devices.filter(d => d.id !== "bridge" && !d.id.startsWith("mock-"))) {
     const extra = d["Battery pct"] != null ? `battery ${d["Battery pct"]}%` : d.Raw?.rssi_dbm != null ? `signal ${signalWords(d.Raw.rssi_dbm)}` : "";
-    sum.push(line(d.Name || d.id, d.Online, d.Online ? "OK" + (extra ? " · " + extra : "") : "offline"));
+    if (!alive) sum.push(`<div class="between small"><span>${esc(d.Name || d.id)}</span><span class="muted">not known until the shed PC is back</span></div>`);
+    else sum.push(line(d.Name || d.id, d.Online, d.Online ? "OK" + (extra ? " · " + extra : "") : "not answering"));
   }
   $("deviceSummary").innerHTML = sum.join("");
   $("updated").textContent = "Updated " + fmtTime(state.loadedAt);
@@ -1076,7 +1129,7 @@ document.addEventListener("focusout", e => {
 });
 
 function stopping(zoneId) {
-  return state.commands.some(c => ["pending", "sent"].includes(c.Status) &&
+  return state.commands.find(c => ["pending", "sent"].includes(c.Status) &&
     (c.Action === "stop_all" || (c.Action === "stop" && c.Zone === zoneId)));
 }
 function openCommandFor(zoneId) {
@@ -1664,9 +1717,9 @@ function describeCommand(c) {
     : c.Action === "stop_program" ? `Stop ${prog}`
     : c.Action === "snooze" ? (c.Minutes ? `Snooze programs ${c.Minutes / 60} h (${c.Mode === "skip" ? "skip" : "catch up"})` : "End snooze")
     : c.Action === "run_queue" ? "Quick water" : `Rain delay ${c.Days} day(s)`;
-  const words = { pending: "waiting for the shed PC", sent: "being sent", running: "running",
+  const words = { pending: "waiting for the shed PC", sent: `waiting for the ${controllersFor(c).join(" or ") || "controller"}`, running: "running",
                   done: "done", failed: "failed", rejected: "refused", expired: "expired" };
-  return `${what}: ${words[c.Status] || c.Status}${c.Result && c.Status !== "pending" ? " · " + c.Result : ""}`;
+  return `${what}: ${words[c.Status] || c.Status}${c.Result && c.Status !== "pending" ? " · " + plain(c.Result) : ""}`;
 }
 
 function renderEvents() {
@@ -1685,7 +1738,8 @@ function renderHealth() {
   const rank = d => { const id = d.id.replace(/^mock-/, ""); const i = order.indexOf(id); return i < 0 ? 10 : i; };
   const devs = [...state.devices].sort((a, b) => rank(a) - rank(b) || a.id.localeCompare(b.id));
   $("devices").innerHTML = devs.map(d => {
-    const ok = d.Online && (d.id !== "bridge" || bridgeAlive());
+    const pc = d.id === "bridge", unknown = !pc && !bridgeAlive();   // the shed PC reports on everything else
+    const ok = d.Online && !unknown && (!pc || bridgeAlive());
     const bits = [];
     if (d.id === "bridge") {
       bits.push(programsOn() ? "programs on" : "programs off");
@@ -1699,11 +1753,12 @@ function renderHealth() {
     if (d.Raw?.rssi_dbm != null) bits.push(`WiFi ${d.Raw.rssi_dbm} dBm (${signalWords(d.Raw.rssi_dbm)})`);
     else if (d["Signal pct"] != null) bits.push(`radio ${d["Signal pct"]}%`);
     if (d["Rain delay days"]) bits.push(`rain delay ${d["Rain delay days"]} day(s)`);
-    if (d.Error && d.id !== "bridge") bits.push(esc(d.Error));
+    if (d.Error && !pc) bits.push(esc(plain(d.Error)));
+    if (!ok && !unknown) { const tip = pc ? CHECK_PC : CHECK[d.Kind]; if (tip) bits.push(tip.replace(/\.$/, "")); }
     bits.push(d["Last seen"] ? "seen " + ago(d["Last seen"]) : "not seen yet");
     return `<div class="between" style="border-top:1px solid var(--soft);padding-top:10px">
-      <div><b>${esc(d.Name || d.id)}</b><div class="small muted">${bits.join(" · ")}</div></div>
-      <span class="pill ${ok ? "ok" : "bad"}">${ok ? "OK" : "Offline"}</span></div>`;
+      <div><b>${esc(pc ? "Shed PC (bridge)" : d.Name || d.id)}</b><div class="small muted">${bits.join(" · ")}</div></div>
+      <span class="pill ${ok ? "ok" : unknown ? "" : "bad"}">${ok ? "OK" : unknown ? "Not known" : "Not answering"}</span></div>`;
   }).join("");
   $("commands").innerHTML = state.commands.length ? state.commands.slice(0, 25).map(c => `<tr>
       <td class="small muted" style="white-space:nowrap">${fmtTime(c["Requested at"])}</td>
@@ -1743,23 +1798,34 @@ function showBusy(text, kind = "") {
 }
 function hideBusy() { clearTimeout(busyTimer); $("busy").className = "busy hidden"; busyWatch++; }
 
-// Follow one request until the shed PC has dealt with it (or a minute passes).
+// Follow one request until it's finished, saying which device it's waiting on. A Rain Bird that isn't
+// answering can take the shed PC a few minutes of tries, so this keeps going for 6.
 async function watchRequest(id, label) {
-  const me = ++busyWatch, until = realNow() + 60000;
-  while (realNow() < until && me === busyWatch) {
-    await new Promise(r => setTimeout(r, 1500));
-    const { data } = await sb.from("irrigation_commands").select("Status,Result").eq("id", id).maybeSingle();
-    if (me !== busyWatch || !data) continue;
-    if (data.Status === "pending") showBusy(`${label}: waiting for the shed PC…`);
-    else if (data.Status === "sent") showBusy(`${label}: telling the controller…`);
-    else {
-      const good = ["done", "running"].includes(data.Status);
-      showBusy((good ? "✓ " : "✗ ") + (data.Result || data.Status), good ? "ok" : "bad");
-      load();
-      return;
+  const me = ++busyWatch, began = realNow();
+  let heard = began;   // when this phone last managed to read the database
+  while (realNow() - began < 360000 && me === busyWatch) {
+    const waited = realNow() - began;
+    await new Promise(r => setTimeout(r, waited < 60000 ? 1500 : 4000));
+    const [{ data }, devs] = await Promise.all([
+      sb.from("irrigation_commands").select("*").eq("id", id).maybeSingle(),
+      waited > SLOW_MS / 2 ? sb.from("device_status").select("*") : null]);
+    if (me !== busyWatch) return;
+    if (!data) {
+      if (realNow() - heard > 15000) showBusy(`${label}: this phone can't reach the internet, so it can't tell. Check its signal or WiFi.`, "bad");
+      continue;
     }
+    heard = realNow();
+    if (devs?.data) state.devices = devs.data;
+    if (["pending", "sent"].includes(data.Status)) {
+      const at = stuckAt(data, realNow() - began);
+      showBusy(`${label}: ${at.text}`, at.bad ? "bad" : "");
+      continue;
+    }
+    const good = ["done", "running"].includes(data.Status);
+    showBusy((good ? "✓ " : "✗ ") + (plain(data.Result) || data.Status), good ? "ok" : "bad");
+    load().catch(showError);
+    return;
   }
-  if (me === busyWatch) showBusy(`${label}: no answer from the shed PC yet. It will happen when it's back.`, "bad");
 }
 
 async function request(fields) {
