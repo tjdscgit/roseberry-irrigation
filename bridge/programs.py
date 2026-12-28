@@ -126,6 +126,15 @@ def due_starts(programs: list[Program], now: datetime, done: set[str]) -> list[t
     return sorted(out, key=lambda x: x[2])
 
 
+def water_words(rows: list[dict], zones_ran: int, name) -> str:
+    """The water report's part of a finish message: litres, and any zone worth checking."""
+    litres = sum(r["Litres"] for r in rows if r.get("Litres"))
+    unread = zones_ran - len({r["Zone"] for r in rows if r.get("Litres")})
+    out = f" About {litres:,.0f} L pumped{f' ({unread} zone(s) not measured)' if unread > 0 else ''}." if litres else ""
+    checks = [f"{name(r['Zone'])}: {c['text']}" for r in rows for c in r["Checks"]]
+    return out + (f" Check {'; '.join(checks)}." if checks else "")
+
+
 @dataclass
 class StepState:
     step: Step
@@ -597,6 +606,7 @@ class Scheduler:
 
     async def _wrap_up(self, run: ProgramRun) -> None:
         a, p = self.bridge.alerts, run.program
+        water = self.bridge.run_water.pop(run.key, [])
         missed = [s for s in run.steps if s.status == "missed"]
         zone_name = lambda s: (z.name if (z := self.bridge.zones.get(s.step.zone)) else s.step.zone)
         if missed and p.id.startswith("quick-"):
@@ -621,6 +631,8 @@ class Scheduler:
                            device=f"program-{p.id}")
         else:
             ran = [s for s in run.steps if s.status == "done"]
+            water = water_words(water, len({s.step.zone for s in ran}),
+                                lambda zid: z.name if (z := self.bridge.zones.get(zid)) else zid)
             got = lambda s: s.asked if s.ran is None else min(s.ran, s.asked)
             short = [s for s in ran if got(s) < s.asked - 0.5]
             total, asked = sum(got(s) for s in ran), sum(s.asked for s in run.steps)
@@ -629,10 +641,10 @@ class Scheduler:
                                 for s in short)
                 await a.notice("program_short", f"{p.name} finished, {len(short)} zone(s) short",
                                f"{len(ran) - len(short)} of {len(run.steps)} zones got their full time, "
-                               f"{total:.0f} of {asked:g} min in all. Short: {why}.", device=f"program-{p.id}")
+                               f"{total:.0f} of {asked:g} min in all. Short: {why}.{water}", device=f"program-{p.id}")
             elif p.notify_finish:
                 await a.notice("program_finished", f"{p.name} finished",
-                               f"All {len(ran)} zones got their full time, {total:.0f} min in all.",
+                               f"All {len(ran)} zones got their full time, {total:.0f} min in all.{water}",
                                device=f"program-{p.id}")
 
     def snooze_snapshot(self) -> dict | None:

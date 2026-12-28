@@ -50,6 +50,7 @@ LOW_BATTERY_PCT = 20
 PROGRAM_TICK_SECONDS = 15
 PHONE_CARDS_SECONDS = 5   # how quickly a phone's card follows a start or stop
 MAX_QUEUE_STEPS = 20
+REPORT_SECONDS = 10
 RAINBIRD_WATERING_POLL_SECONDS = 30
 RAINBIRD_OFFLINE_POLL_SECONDS = 180
 APP_OPEN_SECONDS = 150    # the app says "I'm open" every minute; fast checks last this long after
@@ -71,6 +72,8 @@ class Run:
     known_start: bool = True           # False if it was already going when the bridge started
     last_seen: datetime | None = None  # last time the device reported it watering
     lost_contact: bool = False         # the device stopped answering while this ran
+    stop_asked_at: datetime | None = None   # first time a stop was sent, whether or not it got through
+    program_run: str | None = None     # which program start (or quick water) it's part of
 
     @property
     def label(self) -> str:
@@ -103,6 +106,7 @@ class Bridge:
                  weather: WeatherSource | None, alerts: Alerts, *,
                  pretend: frozenset[str] = frozenset(),
                  pump=None,
+                 flow=None,
                  rainbird_plug=None,
                  ha_linktap=None,
                  now: Callable[[], datetime] = utcnow,
@@ -122,7 +126,7 @@ class Bridge:
         self.pump = None
         if pump is not None:
             from bridge.pump import PumpWatch
-            self.pump = PumpWatch(self, pump, cfg.homeassistant, now=now)
+            self.pump = PumpWatch(self, pump, cfg.homeassistant, now=now, flow=flow)
 
         # Turns the Rain Bird off and on at its plug when it freezes (bridge/restart.py), or None.
         self.restart = None
@@ -142,6 +146,8 @@ class Bridge:
         self.cut_short: dict[str, float] = {}
         # command id -> (minutes it really ran, how it ended), for programs to report.
         self.ended: dict[str, tuple[float, str]] = {}
+        # program run key -> water reports of its finished zones (bridge/flow.py), for the finish message.
+        self.run_water: dict[str, list[dict]] = {}
         # Someone has the app open: check the Rain Bird quickly until then, so a zone its
         # own program started shows up (and can be stopped) within seconds.
         self.app_open_until: datetime | None = None
@@ -410,7 +416,8 @@ class Bridge:
             await self._safe(self.store.update_command(old.command_id, {
                 "Status": "done", "Finished at": iso(now), "Result": "replaced by a newer start of the same zone",
                 "Updated at": iso(now)}), "close replaced command")
-        self.runs[valve] = Run(valve, zone, now, minutes, cid, c.get("Requested by") or "", confirmed=True)
+        self.runs[valve] = Run(valve, zone, now, minutes, cid, c.get("Requested by") or "", confirmed=True,
+                               program_run=c.get("Program run"))
         note =" (pretend device)" if name in self.pretend else ""
         await self._safe(self.store.update_command(cid, {
             "Status": "running", "Started at": iso(now), "Result": f"running {label}{note}",
@@ -575,6 +582,8 @@ class Bridge:
     async def _stop_valve(self, valve: ValveRef, how: str) -> bool:
         name = valve.controller
         ctl = self.controllers[name]
+        if (going := self.runs.get(valve)) and not going.stop_asked_at:
+            going.stop_asked_at = self.now()
         async with self.locks[name]:
             try:
                 await ctl.stop(valve)
@@ -595,6 +604,9 @@ class Bridge:
 
     async def _stop_all_on(self, name: str, how: str) -> bool:
         ctl = self.controllers[name]
+        for run in self.runs.values():
+            if run.valve.controller == name and not run.stop_asked_at:
+                run.stop_asked_at = self.now()
         async with self.locks[name]:
             try:
                 await ctl.stop_all()
@@ -657,6 +669,13 @@ class Bridge:
             # A run found already going has no real start time; better no record than a wrong one.
             if run.valve.controller not in self.pretend and run.known_start:
                 event_id = await self._log_event(run, minutes, how)
+                if self.pump and self.pump.flow:
+                    row = await self._safe(asyncio.wait_for(   # never hold up the next zone if the database is slow
+                        self.pump.flow.finish(self.store, run, minutes, how, now), REPORT_SECONDS), "save the water report")
+                    if row and run.program_run:
+                        self.run_water.setdefault(run.program_run, []).append(row)
+                        if len(self.run_water) > 50:
+                            self.run_water.pop(next(iter(self.run_water)))
         if run.command_id:
             self.ended[run.command_id] = (minutes, how)
             if len(self.ended) > 200:          # only programs read these; drop the oldest

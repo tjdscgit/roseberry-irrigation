@@ -22,7 +22,8 @@ from typing import TYPE_CHECKING, Protocol
 import aiohttp
 
 from bridge.adapters.base import DeviceError
-from bridge.timeutil import iso, utcnow
+from bridge.flow import FlowReader, FlowReading, FlowWatch
+from bridge.timeutil import iso, parse, utcnow
 
 if TYPE_CHECKING:
     from bridge.config import HomeAssistantSection
@@ -73,6 +74,9 @@ class HomeAssistantPump:
         self._session = session
 
     async def _state(self, entity: str) -> str | None:
+        return (await self._entity(entity)).get("state")
+
+    async def _entity(self, entity: str) -> dict:
         if self._session is None:
             self._session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10))
         try:
@@ -83,7 +87,7 @@ class HomeAssistantPump:
                     raise DeviceError(f"Home Assistant has no {entity}")
                 if r.status >= 400:
                     raise DeviceError(f"Home Assistant answered HTTP {r.status}")
-                return (await r.json()).get("state")
+                return await r.json()
         except (aiohttp.ClientError, TimeoutError) as e:
             raise DeviceError(f"can't reach Home Assistant at {self.url}: {e or type(e).__name__}") from e
 
@@ -112,10 +116,29 @@ class HomeAssistantPump:
             await self._session.close()
 
 
+class HomeAssistantFlow:
+    """The EsyBox's own flow and pressure, from the DAB Pumps integration. Shares the plug's connection."""
+
+    def __init__(self, plug: HomeAssistantPump, prefix: str):
+        self.plug = plug
+        self.prefix = prefix.rstrip("_")
+
+    async def read(self) -> FlowReading | None:
+        # The pump's power-on counter moves with every fresh set of figures, even when the flow
+        # hasn't changed, so its time is the reading's time.
+        clock = await self.plug._entity(f"{self.prefix}_so_poweronseconds")
+        lpm = _float(await self.plug._state(f"{self.prefix}_vf_flowliter"))
+        if _float(clock.get("state")) is None or lpm is None:
+            return None                     # "unavailable": no fresh figures
+        return FlowReading(parse(clock["last_updated"]), lpm,
+                           _float(await self.plug._state(f"{self.prefix}_vp_pressurebar")))
+
+
 class PumpWatch:
     def __init__(self, bridge: Bridge, reader: PumpReader, cfg: HomeAssistantSection, *,
-                 now: Callable[[], datetime] = utcnow):
+                 now: Callable[[], datetime] = utcnow, flow: FlowReader | None = None):
         self.bridge = bridge
+        self.flow = FlowWatch(flow, cfg.running_watts) if flow else None
         self.reader = reader
         self.cfg = cfg
         self.now = now
@@ -147,6 +170,11 @@ class PumpWatch:
         await self._write(r, running, now)
         await self._check_no_power(r, running, now)
         await self._check_no_zone(r, running, now)
+        if self.flow:
+            mine = self._pump_runs()
+            others = sum(1 for run in self.bridge.runs.values()
+                         if run not in mine and run.valve.controller not in self.bridge.pretend)
+            await self.flow.tick(mine, r.watts, now, others)
 
     async def _failed(self, err: Exception, now: datetime) -> None:
         self.failures += 1

@@ -96,6 +96,10 @@ no_power_minutes = 3
 idle_alert_minutes = 90
 # Controllers whose zones the pump feeds, comma separated.
 pump_controllers = "Rain Bird"
+# Flow, pressure and litres for each run, from the EsyBox itself (Home Assistant's DAB Pumps
+# integration). Put the start of its sensor names here, everything before "_vf_flowliter",
+# e.g. "sensor.esyboxv2_abc12". Read-only. Blank = no water report.
+esybox_prefix = ""
 # The Rain Bird's own smart plug. When the Rain Bird gives no answer for this many minutes, the
 # bridge turns the plug off for 15 seconds and on again. It waits for any zone to finish first,
 # leaves a plug that's already off alone, and stops at 4 restarts a day. Blank = never.

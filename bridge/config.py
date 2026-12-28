@@ -111,6 +111,9 @@ class HomeAssistantSection:
     poll_seconds: int = 30
     running_watts: int = 50           # at or above this, the pump is running
     no_power_minutes: int = 3         # a zone on this long with the pump not running: alert
+    # The EsyBox's own entities (DAB Pumps integration), for the end-of-cycle water report
+    # (bridge/flow.py): everything before "_vf_flowliter". Blank = no report. Needs `enabled`.
+    esybox_prefix: str = ""
     idle_alert_minutes: int = 90      # pump running this long with no zone on: alert (0 = never)
     pump_controllers: str = "Rain Bird"   # controllers whose zones the pump feeds, comma separated
     # The Rain Bird's own plug, turned off and on when it stops answering (bridge/restart.py).
@@ -227,6 +230,8 @@ def parse(raw: dict) -> Config:
         cls = f.default_factory
         sections[name] = _build_section(name, cls, raw.get(name, {}))
     ha = sections["homeassistant"]
+    if ha.esybox_prefix and not ha.esybox_prefix.startswith("sensor."):
+        raise ConfigError("homeassistant.esybox_prefix should look like sensor.esyboxv2_abc12")
     if ha.rainbird_switch:
         if not ha.rainbird_switch.startswith("switch."):
             raise ConfigError("homeassistant.rainbird_switch should look like switch.rain_bird")

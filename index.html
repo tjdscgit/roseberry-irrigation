@@ -146,6 +146,12 @@ button.big { min-height:56px; font-size:17px; border-radius:14px; }
 @keyframes spin { to { transform:rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .busy .spin { animation-duration:2.4s; } }
 .runrow { display:flex; justify-content:space-between; gap:10px; font-size:14px; }
+.cycle { border-top:1px solid var(--soft); padding-top:4px; }
+.cycle:first-child { border-top:0; }
+.cycle summary { cursor:pointer; min-height:44px; display:flex; justify-content:space-between; align-items:center; gap:10px; list-style:none; }
+.cycle summary::-webkit-details-marker { display:none; }
+.cyzone { padding:8px 0; border-top:1px solid var(--soft); }
+.cyzone svg { flex:none; width:96px; height:28px; }
 .zonecard.watering { outline:2px solid var(--blue); }
 .zonecard input[type=number] { width:80px; }
 .block-h { font-size:13px; letter-spacing:.06em; text-transform:uppercase; color:var(--muted); font-weight:600; margin:18px 0 0; }
@@ -213,6 +219,7 @@ nav.tabs svg { width:22px; height:22px; }
       <div class="between"><h2>Today's plan</h2><button class="plain" data-tab="programs" style="min-height:36px">All programs</button></div>
       <div id="plan" style="margin-top:8px"></div>
     </section>
+    <section class="card hidden" id="waterCard"><div class="between"><h2>Last water report</h2><button class="plain" id="allReports">All reports</button></div><div id="waterLast" style="margin-top:4px"></div></section>
     <div id="weatherTiles" class="grid3" style="margin-top:16px"></div>
     <section class="card">
       <h2>Quick actions</h2>
@@ -398,6 +405,7 @@ nav.tabs svg { width:22px; height:22px; }
     <section class="card stack hidden" style="gap:8px" id="pumpCard"><div class="between"><h2>Pump</h2><button class="plain" id="pumpEdit">Edit</button></div><div id="pumpBody" class="stack small" style="gap:6px"></div></section>
     </div>
     <div id="zsub-runs">
+    <section class="card stack hidden" style="gap:8px;margin-bottom:12px" id="reportsCard"><h2>Water reports</h2><span class="small muted">What the pump measured in each cycle over the last 7 days. The little line is how hard the pump was working through the run: flat is good, a drop or a gap means the flow changed or stopped.</span><div id="waterAll"></div></section>
     <section class="card stack" style="gap:8px"><h2>Recent runs</h2><div id="zoneRecent" class="stack" style="gap:8px"></div></section>
     </div>
   </div>
@@ -547,10 +555,13 @@ async function load() {
       .gte('"Observed at"', new Date(realNow() - 7 * 86400000).toISOString()).limit(2000),
   ]);
   // Pump-wide figures (supabase/pump_and_flow_details.sql). Until those tables exist, the Pump card hides.
-  const [pumpSet, pumpRuns, fert] = await Promise.all([
+  const [pumpSet, pumpRuns, fert, runWater] = await Promise.all([
     sb.from("pump_settings").select("*").eq("id", "main").maybeSingle(),
     sb.from("pump_runs").select("*").order('"Created at"'),
     sb.from("fertigation_settings").select("data,updated_at").eq("id", "main").maybeSingle(),   // plots, injectors and nozzles (edited on the Zones tab)
+    // End-of-cycle water reports (supabase/run_water.sql). Until that table exists, the cards hide.
+    sb.from("irrigation_run_water").select("*").gte('"Started at"', new Date(realNow() - 7 * 86400000).toISOString())
+      .order('"Started at"', { ascending: false }).limit(300),
   ]);
   const fertData = fert.error ? null : fert.data?.data;
   for (const r of [zones, devices, commands, events, alerts, weather]) {
@@ -567,6 +578,7 @@ async function load() {
             areas: fertData?.areas || [], fert: fertData ? { data: fertData, at: fert.data.updated_at } : null,
             injectors: (fertData?.injectors || []).map(x => x.name).filter(Boolean), activeInjector: fertData?.injector?.active || null,
             pump: pumpSet.error ? null : (pumpSet.data || {}), pumpRuns: pumpRuns.error ? null : (pumpRuns.data || []),
+            runWater: runWater.error ? [] : (runWater.data || []),
             wxDays: new Set((rainWeek.data || []).map(r => new Date(r["Observed at"]).toLocaleDateString("en-CA", { timeZone: FARM_TZ }))).size, loadedAt: realNow() };
   render();
 }
@@ -774,6 +786,7 @@ function render() {
   renderPrograms();
   if (document.activeElement?.id?.startsWith("min-")) zonesStale = true; else renderZones();
   renderEvents();
+  renderWater();
   if (tab === "quick" && !document.activeElement?.closest?.("#tab-quick")) renderQuick();
   renderHealth();
 }
@@ -1240,7 +1253,7 @@ const ZONE_FILTERS = ["All", "Field", "Greenhouses", "Nursery"];
 const FULL_BAR_MM = 25;   // used only until there's evaporation to compare against
 let zoneFilter = "All";
 let zSub = "zones";   // which part of the Zones page is showing: zones, hand, pump, runs
-const ZSUB_NOTE = { zones: "Water over the last 7 days: rain + irrigation", hand: "Plots with no controller zone", pump: "The pump, injectors and shed readings", runs: "The last 10 runs" };
+const ZSUB_NOTE = { zones: "Water over the last 7 days: rain + irrigation", hand: "Plots with no controller zone", pump: "The pump, injectors and shed readings", runs: "Water reports and the last 10 runs" };
 function renderZSub() {
   const subs = [["zones", "Zones"], ...(state.fert ? [["hand", "Hand valves"]] : []), ...(state.pump != null && state.pumpRuns != null ? [["pump", "Pump"]] : []), ["runs", "Recent runs"]];
   if (!subs.some(([k]) => k === zSub)) zSub = "zones";
@@ -1730,6 +1743,76 @@ function renderEvents() {
     : `<tr><td class="muted">No runs recorded yet.</td></tr>`;
 }
 
+// ---------------------------------------------------------------- water reports
+
+// What the EsyBox measured in each finished run (bridge/flow.py), grouped into cycles: every zone of one
+// program start or quick water together, a single zone started by hand on its own. Newest first.
+function waterCycles() {
+  const out = new Map();
+  for (const r of state.runWater || []) {
+    const key = r["Program run"] || "run-" + r.id;
+    if (!out.has(key)) out.set(key, { key, runs: [] });
+    out.get(key).runs.push(r);
+  }
+  return [...out.values()].map(c => {
+    c.runs.sort((a, b) => a["Started at"].localeCompare(b["Started at"]));
+    const by = c.runs[0]["Requested by"] || "";
+    c.name = c.runs[0]["Program run"] ? by.replace(/^program: /, "").replace(/ \(\d+\/\d+\)$/, "") : shortZone(c.runs[0].Zone);
+    c.start = c.runs[0]["Started at"];
+    c.live = runningPrograms().some(p => p.key === c.key);
+    c.read = c.runs.filter(r => r.Litres != null);
+    c.litres = c.read.reduce((a, r) => a + Number(r.Litres), 0);
+    c.minutes = c.runs.reduce((a, r) => a + Number(r.Minutes || 0), 0);
+    c.checks = c.runs.reduce((a, r) => a + (r.Checks || []).length, 0);
+    return c;
+  }).sort((a, b) => b.start.localeCompare(a.start));
+}
+// The pump's watts through the run, from nothing at the bottom to its highest at the top.
+function pumpTrace(r) {
+  const pts = r.Readings?.watts || [];
+  if (pts.length < 2) return "";
+  const end = Math.max(Number(r.Minutes) || 0, pts.at(-1)[0]) || 1, top = Math.max(...pts.map(p => p[1])) || 1;
+  const d = pts.map(([m, w]) => `${(m / end * 94 + 1).toFixed(1)},${(26 - w / top * 23).toFixed(1)}`).join(" ");
+  return `<svg viewBox="0 0 96 28" role="img" aria-label="How hard the pump worked through the run"><path d="M1 27H95" stroke="var(--line-2)"/><polyline points="${d}" fill="none" stroke="var(${(r.Checks || []).length ? "--warn" : "--blue"})" stroke-width="2" stroke-linejoin="round"/></svg>`;
+}
+function waterZone(r) {
+  const z = state.zones.find(x => x.id === r.Zone), lpm = r["Flow L/min"], bar = r["Pressure bar"];
+  const got = lpm != null ? `<b>${Number(lpm).toFixed(1)} L/min</b> · ${fmtL(Number(r.Litres))}${bar != null ? ` · ${Number(bar).toFixed(1)} bar` : ""}`
+    : `<span class="muted">No flow reading in time (the pump only reports every 5 to 6 min)</span>`;
+  // The figure typed in for this zone, at the pressure it ran at. Only mentioned when it's well out.
+  let fig = zoneFlow(z);
+  if (fig && bar != null) fig *= Math.sqrt(bar / (Number(z["Pump bar"]) || DEFAULT_PUMP_BAR));
+  const out = lpm != null && fig && Math.abs(lpm - fig) >= Math.max(0.15 * fig, 3);
+  const short = r["Asked minutes"] && r.Minutes < r["Asked minutes"] - 0.5;
+  return `<div class="cyzone"><div class="between"><div style="min-width:0"><div style="font-weight:600">${esc(shortZone(r.Zone))}</div>
+      <div class="small">${got}</div>
+      <div class="small muted">${Math.round(r.Minutes)}${short ? ` of ${r["Asked minutes"]}` : ""} min${short && r.Ended ? ` (${esc(r.Ended)})` : ""}${r["Usual L/min"] != null ? ` · usually ${Number(r["Usual L/min"]).toFixed(0)} L/min` : ""}</div></div>${pumpTrace(r)}</div>
+    ${(r.Checks || []).map(c => `<div class="small warn-t" style="font-weight:600">${esc(c.text)}</div>`).join("")}
+    ${out ? `<div class="small muted">The figure on the Zones tab works out at ${fig.toFixed(0)} L/min</div>` : ""}</div>`;
+}
+const waterOpenSet = new Set();   // cycles opened by hand, kept open through the minute-by-minute refresh
+function waterCycle(c, open) {
+  const missing = c.runs.length - c.read.length;
+  return `<details class="cycle" data-cycle="${esc(c.key)}" ${open || waterOpenSet.has(c.key) ? "open" : ""}><summary><span style="min-width:0"><span style="font-weight:600">${esc(c.name)}</span><br>
+      <span class="small muted">${fmtDay(c.start)} ${fmtTime(c.start)} · ${Math.round(c.minutes)} min${c.read.length ? ` · ${fmtL(c.litres)}${missing ? ` (${missing} zone${missing > 1 ? "s" : ""} not measured)` : ""}` : ""}</span></span>
+      <span class="pill ${c.checks ? "warn" : c.live ? "blue" : c.read.length ? "ok" : ""}">${c.checks ? `${c.checks} to check` : c.live ? "Still going" : c.read.length ? "Steady" : "Not measured"}</span></summary>${c.runs.map(waterZone).join("")}</details>`;
+}
+function renderWater() {
+  const all = waterCycles();
+  $("waterCard").classList.toggle("hidden", !all.length);
+  $("reportsCard").classList.toggle("hidden", !all.length);
+  $("waterLast").innerHTML = all.length ? waterCycle(all[0], !waterOpenSet.has("shut-" + all[0].key)) : "";
+  $("waterAll").innerHTML = all.map(c => waterCycle(c, false)).join("");
+}
+document.addEventListener("click", e => {
+  const s = e.target.closest?.(".cycle summary");
+  if (s) {   // the click comes before the browser opens or shuts it
+    const d = s.parentElement, key = d.dataset.cycle, mark = d.closest("#waterLast") ? "shut-" + key : key;
+    if (d.open === (mark === key)) waterOpenSet.delete(mark); else waterOpenSet.add(mark);
+  }
+  if (e.target.id === "allReports") { tab = "zones"; zSub = "runs"; render(); renderZSub(); window.scrollTo(0, 0); }
+});
+
 // ---------------------------------------------------------------- health
 
 function renderHealth() {
@@ -2201,7 +2284,7 @@ async function startApp() {
   if (!channel) {
     channel = sb.channel("irrigation");
     for (const table of ["device_status", "irrigation_commands", "irrigation_events", "irrigation_alerts",
-                         "weather_readings", "irrigation_zones", "irrigation_programs"]) {
+                         "weather_readings", "irrigation_zones", "irrigation_programs", "irrigation_run_water"]) {
       channel.on("postgres_changes", { event: "*", schema: "public", table },
         p => { if ((p.new || p.old)?.Action !== "app_open") reloadSoon(); });   // "I'm open" pings change nothing on screen
     }

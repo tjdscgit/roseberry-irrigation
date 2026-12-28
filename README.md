@@ -182,5 +182,8 @@ Security > Long-lived access tokens).
   switched off. It clears when the pump runs again.
 - The pump running for 90 minutes with no zone on sends a warning: a hand valve left
   open, or a burst pipe. Fine when watering by hand.
+- With `esybox_prefix` set (the start of the EsyBox's sensor names in Home Assistant) and
+  `supabase/run_water.sql` applied, each cycle gets a water report: flow, litres and pressure
+  per zone, and a note if the flow stopped or changed part-way.
 - If the plug or Home Assistant stops answering, the Health tab shows it offline after
   three missed readings, and your phone hears after 15 minutes. Watering carries on.

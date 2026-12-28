@@ -418,6 +418,44 @@ with sync_playwright() as pw:
     check('Pump' not in pg.inner_text('#nowCards'), 'an old pump reading is never shown as live')
     c.close()
 
+    # 10. Water report at the end of a cycle: litres, flow and anything that stopped or changed
+    AB, E_, F_ = '48fea4b9-d2ca-4564-ac9d-f49c4cd80b2f', '2c818364-ebd9-4f78-82e4-2a80416e55da', 'c64b1ff3-1e5d-4739-9afe-5c8eab797951'
+    t0 = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=2)
+    def rw(n, zone, at, minutes, lpm, litres, watts, checks=(), usual=None, run='p1@today', asked=20, ended='finished'):
+        return {'id': f'w{n}', 'Zone': zone, 'Started at': (t0 + datetime.timedelta(minutes=at)).isoformat(), 'Finished at': (t0 + datetime.timedelta(minutes=at + minutes)).isoformat(),
+                'Program run': run, 'Requested by': f'program: Field (Main Cycle) 1 ({n}/3)' if run else 'Taylor', 'Minutes': minutes, 'Asked minutes': asked, 'Ended': ended,
+                'Flow L/min': lpm, 'Usual L/min': usual, 'Pressure bar': 3.6 if lpm else None, 'Litres': litres, 'Pump minutes': minutes, 'Checks': list(checks),
+                'Readings': {'flow': [], 'watts': [[m / 2, watts(m / 2)] for m in range(1, int(minutes * 2) + 1)]}}
+    rows = [rw(1, AB, 0, 20, 34.9, 698, lambda m: 541 if m > 1 else 640, usual=35),
+            rw(2, E_, 21, 20, 23.6, 189, lambda m: 431 if m < 8 else 3, [{'kind': 'stopped', 'at': 8, 'text': 'Flow stopped 8 min in'}], usual=23.5),
+            rw(3, F_, 42, 20, None, None, lambda m: 600),
+            rw(4, D, -300, 5, 44.0, 220, lambda m: 600, run=None, asked=5)]
+    c = ctx(b, 390, 844, zones=ZONES_FLOW, tables={'irrigation_run_water': rows, 'device_status': devs(3, False, False)}); pg = c.new_page(); errs = []
+    pg.on('pageerror', lambda e: errs.append(str(e)))
+    pg.goto(BASE + '/index.html'); pg.wait_for_selector('#waterLast .cycle')
+    wt = pg.inner_text('#waterLast'); print('  report:', wt.replace('\n', ' | '))
+    check('Field (Main Cycle) 1' in wt and '887 L (1 zone not measured)' in wt and '60 min' in wt, 'Today shows the last cycle with its total litres')
+    check('34.9 L/min · 698 L · 3.6 bar' in wt and 'usually 35 L/min' in wt, 'each zone shows flow, litres, pressure and its usual flow')
+    check('Flow stopped 8 min in' in wt and '1 to check' in wt, 'a flow that stopped part-way is flagged')
+    check('No flow reading in time' in wt, 'a zone with no reading says so')
+    check('The figure on the Zones tab works out at 34 L/min' in wt, 'a measured flow well off the typed-in figure is pointed out')
+    pg.locator('#waterCard').scroll_into_view_if_needed(); pg.locator('#waterCard').screenshot(path=os.path.join(ROOT, 'tests', 'out_')+'water_report.png')
+    pg.click('#waterLast summary'); pg.evaluate('render()')
+    check(pg.locator('#waterLast details[open]').count() == 0, 'a report you shut stays shut when the page refreshes')
+    pg.click('#waterLast summary'); pg.evaluate('render()')
+    check(pg.locator('#waterLast details[open]').count() == 1, '... and opens again')
+    pg.click('#allReports')
+    check(pg.is_visible('#reportsCard') and pg.locator('#waterAll .cycle').count() == 2, 'All reports lists every cycle, a zone run by hand on its own')
+    pg.click('#waterAll .cycle:nth-child(2) summary'); pg.evaluate('render()')
+    check(pg.locator('#waterAll details[open]').count() == 1 and '44.0 L/min' in pg.inner_text('#waterAll'), 'an opened report stays open when the page refreshes')
+    pg.screenshot(path=os.path.join(ROOT, 'tests', 'out_')+'water_reports.png', full_page=True)
+    check(pg.evaluate('document.documentElement.scrollWidth') <= 390, 'no sideways scroll on a phone')
+    check(not errs, f'no page errors with water reports ({errs[:3]})')
+    c.close()
+    c = ctx(b, 390, 844, zones=ZONES_FLOW, tables={}); pg = c.new_page(); pg.goto(BASE + '/index.html'); pg.wait_for_selector('#nowCards section')
+    check(pg.is_hidden('#waterCard'), 'no reports yet: the card stays hidden')
+    c.close()
+
     # 6. Not signed in
     c = ctx(b, nosession=True); pg = c.new_page(); pg.goto(BASE + '/fertigation.html'); pg.wait_for_selector('h2')
     check('Sign in first' in pg.inner_text('h2'), 'signed out: asks to sign in on the irrigation app')
