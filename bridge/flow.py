@@ -66,10 +66,15 @@ def _off(value: float, base: float) -> bool:
     return abs(value - base) >= max(FLOW_CHANGE * base, FLOW_CHANGE_LPM)
 
 
-def usual(rows: list[dict], bar: float | None) -> float | None:
-    """The zone's typical flow over its earlier runs at about this pressure."""
-    same = [float(r["Flow L/min"]) for r in rows if r.get("Flow L/min")
-            and (bar is None or r.get("Pressure bar") is None or abs(float(r["Pressure bar"]) - bar) <= SAME_BAR)]
+def usual(rows: list[dict], bar: float | None, lpm: float) -> float | None:
+    """The zone's typical flow over its earlier runs at about this pressure. A burst or an extra
+    valve drags the pressure down, so a run with more flow at less pressure is compared with them all."""
+    rows = [r for r in rows if r.get("Flow L/min")]
+    bars = [float(r["Pressure bar"]) for r in rows if r.get("Pressure bar") is not None]
+    if bar is not None and bars and bar < median(bars) - SAME_BAR and lpm > median(float(r["Flow L/min"]) for r in rows):
+        bar = None
+    same = [float(r["Flow L/min"]) for r in rows
+            if bar is None or r.get("Pressure bar") is None or abs(float(r["Pressure bar"]) - bar) <= SAME_BAR]
     return round(median(same), 1) if len(same) >= USUAL_RUNS else None
 
 
@@ -84,13 +89,20 @@ def summarise(trace: Trace, minutes: float, running_watts: float, earlier: list[
     bars = [f[2] for f in steady if f[2] is not None]
     bar = round(mean(bars), 1) if bars else None
     pump_min = round(_running_minutes(power, minutes, running_watts), 1) if power else None
-    norm = usual(list(earlier), bar) if lpm else None
+    norm = usual(list(earlier), bar, lpm) if lpm else None
 
     checks: list[dict] = []
+    until = minutes if stop_asked is None else min(minutes, stop_asked)
     if power and not on:
-        checks.append({"kind": "no_pump", "text": "The pump never ran"})
+        if sum(1 for m, _ in power if m <= until) > STOP_READS:
+            checks.append({"kind": "no_pump", "text": "The pump never ran"})
     else:
-        checks += _stops(power, minutes if stop_asked is None else min(minutes, stop_asked), running_watts)
+        stops = _stops(power, until, running_watts)
+        if len(stops) > 1 and pump_min < until / 2:
+            # Pressure leaking away with nowhere for water to go: the zone's valve probably isn't open.
+            stops = [{"kind": "no_flow", "at": stops[0]["at"], "text":
+                      f"Hardly any water: the pump only ran {pump_min:.0f} of {minutes:.0f} min. Check the zone's valve is opening"}]
+        checks += stops
         if (c := _change([p for p in on if trace.alone(p[0])], steady)) is not None:
             checks.append(c)
         if lpm and norm and _off(lpm, norm):

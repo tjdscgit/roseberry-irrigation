@@ -405,7 +405,7 @@ nav.tabs svg { width:22px; height:22px; }
     <section class="card stack hidden" style="gap:8px" id="pumpCard"><div class="between"><h2>Pump</h2><button class="plain" id="pumpEdit">Edit</button></div><div id="pumpBody" class="stack small" style="gap:6px"></div></section>
     </div>
     <div id="zsub-runs">
-    <section class="card stack hidden" style="gap:8px;margin-bottom:12px" id="reportsCard"><h2>Water reports</h2><span class="small muted">What the pump measured in each cycle over the last 7 days. The little line is how hard the pump was working through the run: flat is good, a drop or a gap means the flow changed or stopped.</span><div id="waterAll"></div></section>
+    <section class="card stack hidden" style="gap:8px;margin-bottom:12px" id="reportsCard"><h2>Water reports</h2><span class="small muted">What the pump measured in each cycle over the last 14 days. The little line is how hard the pump was working through the run: flat is good, a drop or a gap means the flow changed or stopped.</span><div id="waterAll"></div></section>
     <section class="card stack" style="gap:8px"><h2>Recent runs</h2><div id="zoneRecent" class="stack" style="gap:8px"></div></section>
     </div>
   </div>
@@ -560,7 +560,7 @@ async function load() {
     sb.from("pump_runs").select("*").order('"Created at"'),
     sb.from("fertigation_settings").select("data,updated_at").eq("id", "main").maybeSingle(),   // plots, injectors and nozzles (edited on the Zones tab)
     // End-of-cycle water reports (supabase/run_water.sql). Until that table exists, the cards hide.
-    sb.from("irrigation_run_water").select("*").gte('"Started at"', new Date(realNow() - 7 * 86400000).toISOString())
+    sb.from("irrigation_run_water").select("*").gte('"Started at"', new Date(realNow() - 14 * 86400000).toISOString())
       .order('"Started at"', { ascending: false }).limit(300),
   ]);
   const fertData = fert.error ? null : fert.data?.data;

@@ -119,6 +119,25 @@ def test_compared_with_usual_at_the_same_pressure():
     assert summarise(steady(), 20, 50, other)["Usual L/min"] is None
 
 
+def test_a_burst_that_drags_the_pressure_down_is_still_compared():
+    before = [{"Flow L/min": f, "Pressure bar": 3.6} for f in (44.5, 44.4, 44.7)]
+    t = steady(watts=1300.0)
+    t.flow = [(m, 96.5, 2.9) for m in (4, 9.5, 15)]      # Plot D, 28 Dec
+    assert kinds(summarise(t, 20, 50, before)) == ["high"]
+
+
+def test_a_valve_that_never_opened():
+    t = steady()                                          # Plot C, 25-27 Dec: a short burst every 4 min
+    t.power = [(m, 400.0 if m % 4 == 1 else 3.0) for m, _ in t.power]
+    t.flow = []
+    (c,) = summarise(t, 20, 50)["Checks"]
+    assert c["kind"] == "no_flow" and "Hardly any water" in c["text"]
+
+
+def test_a_run_cut_off_within_a_minute_is_not_a_pump_fault():
+    assert summarise(Trace(power=[(0.3, 3.0)]), 0.4, 50, stop_asked=0.2)["Checks"] == []
+
+
 def test_finish_message_words():
     rows = [{"Zone": "a", "Litres": 470, "Checks": []},
             {"Zone": "b", "Litres": None, "Checks": [{"kind": "stopped", "text": "Flow stopped 8 min in"}]}]
