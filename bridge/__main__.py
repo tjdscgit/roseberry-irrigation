@@ -23,7 +23,7 @@ from bridge.alerts import Alerts, LogNotifier, NtfyNotifier
 from bridge.core import ECOWITT, Bridge, check_database
 from bridge.models import LINKTAP, RAIN_BIRD
 from bridge.ha_mqtt import HomeAssistantLinkTap
-from bridge.pump import HomeAssistantPump
+from bridge.pump import HomeAssistantFlow, HomeAssistantPump
 from bridge.restart import HomeAssistantPlug
 from bridge.store import StoreError, SupabaseStore
 
@@ -83,6 +83,7 @@ def build(cfg: config.Config) -> Bridge:
     alerts = Alerts(store, notifier)
     ha = cfg.homeassistant
     pump = HomeAssistantPump(ha) if ha.enabled and ha.token and ha.power_entity else None
+    flow = HomeAssistantFlow(pump, ha.esybox_prefix) if pump and ha.esybox_prefix else None
     plug = None
     if ha.rainbird_switch and ha.token:
         if RAIN_BIRD in controllers and RAIN_BIRD not in pretend:
@@ -95,7 +96,7 @@ def build(cfg: config.Config) -> Bridge:
             share = HomeAssistantLinkTap(cfg.linktap)
         else:
             logger.warning("homeassistant.share_linktap is on, but the LinkTap is pretend or off: nothing shared")
-    return Bridge(cfg, store, controllers, weather, alerts, pretend=frozenset(pretend), pump=pump,
+    return Bridge(cfg, store, controllers, weather, alerts, pretend=frozenset(pretend), pump=pump, flow=flow,
                   rainbird_plug=plug, ha_linktap=share)
 
 

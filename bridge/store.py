@@ -37,6 +37,9 @@ class Store(Protocol):
     async def programs(self) -> list[dict]: ...
     async def insert_event(self, row: dict) -> str | None:
         """None if this run was already logged (same zone and start time)."""
+    async def insert_run_water(self, row: dict) -> None: ...
+    async def recent_run_water(self, zone: str) -> list[dict]:
+        """The zone's last few water reports, newest first (bridge/flow.py)."""
     async def upsert_device(self, row: dict) -> None: ...
     async def delete_devices_with_prefix(self, prefix: str) -> None: ...
     async def insert_weather(self, row: dict) -> bool: ...
@@ -146,6 +149,14 @@ class SupabaseStore:
                                    prefer="return=representation", ok_conflict=True)
         return rows[0]["id"] if rows else None
 
+    async def insert_run_water(self, row: dict) -> None:
+        await self._request("POST", "irrigation_run_water", body=row, ok_conflict=True)
+
+    async def recent_run_water(self, zone: str) -> list[dict]:
+        return await self._request("GET", "irrigation_run_water", [
+            ("select", f'{_col("Flow L/min")},{_col("Pressure bar")}'), ("Zone", f"eq.{zone}"),
+            (_col("Flow L/min"), "not.is.null"), ("order", f'{_col("Started at")}.desc'), ("limit", "10")])
+
     async def upsert_device(self, row: dict) -> None:
         await self._request("POST", "device_status", [("on_conflict", "id")], body=row,
                             prefer="resolution=merge-duplicates")
@@ -188,6 +199,7 @@ class MemoryStore:
         self.command_rows: list[dict] = []
         self.events: list[dict] = []
         self.devices: dict[str, dict] = {}
+        self.run_water: list[dict] = []
         self.weather: list[dict] = []
         self.alerts: list[dict] = []
         self.program_rows: list[dict] = []
@@ -248,6 +260,12 @@ class MemoryStore:
         row = {"id": str(uuid.uuid4()), **row}
         self.events.append(row)
         return row["id"]
+
+    async def insert_run_water(self, row: dict) -> None:
+        self.run_water.append(dict(row))
+
+    async def recent_run_water(self, zone: str) -> list[dict]:
+        return [r for r in reversed(self.run_water) if r["Zone"] == zone and r.get("Flow L/min")][:10]
 
     async def upsert_device(self, row: dict) -> None:
         self.devices.setdefault(row["id"], {}).update(row)
