@@ -452,6 +452,21 @@ with sync_playwright() as pw:
     check(pg.evaluate('document.documentElement.scrollWidth') <= 390, 'no sideways scroll on a phone')
     check(not errs, f'no page errors with water reports ({errs[:3]})')
     c.close()
+    # 200 runs, 4 zones to a cycle: the first page (150) ends half-way through the 38th cycle
+    many = [dict(rw(n, AB, -n * 60, 20, 35, 700, lambda m: 541, run=f'c{(n - 1) // 4}'), **{'Requested by': 'program: Old (1/4)'}) for n in range(1, 201)]
+    c = ctx(b, 390, 844, zones=ZONES_FLOW, tables={'irrigation_run_water': many}); pg = c.new_page(); errs = []
+    pg.on('pageerror', lambda e: errs.append(str(e)))
+    pg.goto(BASE + '/index.html'); pg.wait_for_selector('#waterLast .cycle'); pg.click('#allReports')
+    check(pg.locator('#waterAll .cycle').count() == 37 and pg.is_visible('#olderReports') and pg.is_hidden('#noOlder'), 'a long list starts with the newest cycles, none cut short')
+    pg.evaluate('window.__newer = state.runWater.slice(0, 146)')
+    pg.click('#olderReports'); pg.wait_for_selector('#noOlder', state='visible')
+    check(pg.locator('#waterAll .cycle').count() == 50 and pg.is_hidden('#olderReports'), 'Show older reports reaches the very first one recorded')
+    check(pg.locator('#waterAll .cycle', has_text='2,800 L').count() == 50, '... and every cycle still has all its zones')
+    pg.evaluate('state.runWater = window.__newer; render()')
+    check(pg.locator('#waterAll .cycle').count() == 50, '... and none drop out when new reports push the first page along')
+    check(pg.evaluate('document.documentElement.scrollWidth') <= 390 and not errs, f'no sideways scroll or errors with older reports ({errs[:3]})')
+    pg.locator('#olderReports, #noOlder >> visible=true').first.scroll_into_view_if_needed()
+    c.close()
     c = ctx(b, 390, 844, zones=ZONES_FLOW, tables={}); pg = c.new_page(); pg.goto(BASE + '/index.html'); pg.wait_for_selector('#nowCards section')
     check(pg.is_hidden('#waterCard'), 'no reports yet: the card stays hidden')
     c.close()

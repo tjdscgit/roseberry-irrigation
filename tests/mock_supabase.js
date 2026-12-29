@@ -29,6 +29,10 @@
       M.writes.push('zone'); return { data: z ? [z] : [], error: null };
     }
     const T = top.__TABLES && top.__TABLES[q.table];
+    if (T && q.table === 'irrigation_run_water') {   // read a page at a time, newest first
+      const at = r => r['Started at'];
+      return { data: T.filter(r => !q.before || at(r) < q.before).sort((a, b) => at(b).localeCompare(at(a))).slice(0, q.max), error: null };
+    }
     if (T) {
       const id = (q.filters.find(f => f[0] === 'id') || [])[1];
       if (q.op === 'select') { const rows = (id ? T.filter(r => r.id === id) : T).filter(r => q.nulls.every(k => r[k] == null)); return { data: q.single ? (rows[0] || null) : rows, error: null }; }
@@ -41,8 +45,8 @@
   function qb(table) {
     const q = { table, op: 'select', filters: [], nulls: [], single: false };
     const api = {
-      select() { return api }, eq(k, v) { q.filters.push([k, v]); return api }, order() { return api }, limit() { return api },
-      in() { return api }, neq() { return api }, gte() { return api }, lte() { return api }, gt() { return api }, lt() { return api }, is(k, v) { if (v === null) q.nulls.push(k.replace(/"/g, "")); return api }, not() { return api },
+      select() { return api }, eq(k, v) { q.filters.push([k, v]); return api }, order() { return api }, limit(n) { q.max = n; return api },
+      in() { return api }, neq() { return api }, gte() { return api }, lte() { return api }, gt() { return api }, lt(k, v) { q.before = v; return api }, is(k, v) { if (v === null) q.nulls.push(k.replace(/"/g, "")); return api }, not() { return api },
       maybeSingle() { q.single = true; return api }, single() { q.single = true; return api },
       update(p) { q.op = 'update'; q.payload = p; return api }, upsert(p) { q.op = 'upsert'; q.payload = p; return api },
       insert(p) { q.op = 'insert'; q.payload = p; return api }, delete() { q.op = 'delete'; return api },
