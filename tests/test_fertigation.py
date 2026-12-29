@@ -467,6 +467,15 @@ with sync_playwright() as pw:
     check(pg.evaluate('document.documentElement.scrollWidth') <= 390 and not errs, f'no sideways scroll or errors with older reports ({errs[:3]})')
     pg.locator('#olderReports, #noOlder >> visible=true').first.scroll_into_view_if_needed()
     c.close()
+    # The page ends inside a program (runs 148-151) that had a zone started by hand (149) and another program (147, 150) in among it
+    mixed = [dict(r, **{'Program run': {149: None, 147: 'other', 150: 'other', 148: 'split', 151: 'split', 146: 'split'}.get(n, r['Program run'])}) for n, r in enumerate(many, 1)]
+    c = ctx(b, 390, 844, zones=ZONES_FLOW, tables={'irrigation_run_water': mixed}); pg = c.new_page()
+    pg.goto(BASE + '/index.html'); pg.wait_for_selector('#waterLast .cycle'); pg.click('#allReports')
+    check(pg.locator('#waterAll [data-cycle="split"], #waterAll [data-cycle="other"]').count() == 0, 'programs cut by the end of the page wait for the next one')
+    pg.click('#olderReports'); pg.wait_for_selector('#noOlder', state='visible')
+    check('2,100 L' in pg.inner_text('#waterAll [data-cycle="split"] summary') and '1,400 L' in pg.inner_text('#waterAll [data-cycle="other"] summary')
+          and pg.evaluate('waterRows().length') == 200, '... and then have all their zones, even with a hand run in the middle')
+    c.close()
     c = ctx(b, 390, 844, zones=ZONES_FLOW, tables={}); pg = c.new_page(); pg.goto(BASE + '/index.html'); pg.wait_for_selector('#nowCards section')
     check(pg.is_hidden('#waterCard'), 'no reports yet: the card stays hidden')
     c.close()

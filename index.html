@@ -1749,12 +1749,19 @@ function renderEvents() {
 const WATER_PAGE = 150;           // runs fetched at a time, about two weeks
 const waterSeen = new Map();     // every report fetched since the page was opened, so none drop out as new ones arrive
 let olderDone = false;
-// A full page can end part-way through a cycle: leave that cycle for the next page, so its litres aren't short.
+// A full page can end part-way through a cycle: leave that cycle for the next page, so its litres aren't
+// short. The next page starts from the oldest run kept, so everything older than the cut goes with it,
+// and the cut moves back past any other cycle it would split.
 function wholeCycles(rows) {
-  const last = rows.at(-1)?.["Program run"];
-  if (rows.length < WATER_PAGE || !last) return rows;
-  const kept = rows.filter(r => r["Program run"] !== last);
-  return kept.length ? kept : rows;
+  const run = r => r["Program run"];
+  if (rows.length < WATER_PAGE || !run(rows.at(-1))) return rows;
+  let cut = rows.length, next = rows.findIndex(r => run(r) === run(rows.at(-1)));
+  while (next < cut) {
+    cut = next;
+    const left = new Set(rows.slice(cut).map(run).filter(Boolean));
+    next = rows.findIndex(r => left.has(run(r)));
+  }
+  return cut ? rows.slice(0, cut) : rows;
 }
 function waterRows() {
   for (const r of wholeCycles(state.runWater || [])) waterSeen.set(r.id, r);
