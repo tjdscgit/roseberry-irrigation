@@ -405,7 +405,7 @@ nav.tabs svg { width:22px; height:22px; }
     <section class="card stack hidden" style="gap:8px" id="pumpCard"><div class="between"><h2>Pump</h2><button class="plain" id="pumpEdit">Edit</button></div><div id="pumpBody" class="stack small" style="gap:6px"></div></section>
     </div>
     <div id="zsub-runs">
-    <section class="card stack hidden" style="gap:8px;margin-bottom:12px" id="reportsCard"><h2>Water reports</h2><span class="small muted">What the pump measured in each cycle, newest first. The little line is how hard the pump was working through the run: flat is good, a drop or a gap means the flow changed or stopped.</span><div id="waterAll"></div><button id="olderReports">Show older reports</button><span class="small muted hidden" id="noOlder">That's every report recorded.</span></section>
+    <section class="card stack hidden" style="gap:8px;margin-bottom:12px" id="reportsCard"><h2>Water reports</h2><span class="small muted">What the pump measured in each cycle, newest first. The little line is how hard the pump was working through the run: flat is good, a drop or a gap means the flow changed or stopped. Power is everything the pump used during the run, so it includes the Nursery's share if that was watering too.</span><div id="waterAll"></div><button id="olderReports">Show older reports</button><span class="small muted hidden" id="noOlder">That's every report recorded.</span></section>
     <section class="card stack" style="gap:8px"><h2>Recent runs</h2><div id="zoneRecent" class="stack" style="gap:8px"></div></section>
     </div>
   </div>
@@ -1790,6 +1790,9 @@ function waterCycles() {
     const by = c.runs[0]["Requested by"] || "";
     c.name = c.runs[0]["Program run"] ? by.replace(/^program: /, "").replace(/ \(\d+\/\d+\)$/, "") : shortZone(c.runs[0].Zone);
     c.start = c.runs[0]["Started at"];
+    const power = c.runs.map(pumpPower).filter(Boolean);
+    c.kwh = power.length ? power.reduce((a, p) => a + p.kwh, 0) : null;
+    c.noPower = c.runs.length - power.length;
     c.live = runningPrograms().some(p => p.key === c.key);
     c.read = c.runs.filter(r => r.Litres != null);
     c.litres = c.read.reduce((a, r) => a + Number(r.Litres), 0);
@@ -1798,6 +1801,19 @@ function waterCycles() {
     return c;
   }).sort((a, b) => b.start.localeCompare(a.start));
 }
+// Electricity the pump used in a run, from its plug readings. Each reading speaks for the time since the one
+// before it, the same way the bridge counts pump minutes. `watts` is the average while the pump was running.
+const PUMP_ON_WATTS = 50;
+function pumpPower(r) {
+  const pts = r.Readings?.watts || [];
+  if (!pts.length) return null;
+  let all = 0, on = 0, onMin = 0, before = 0;
+  const add = (w, min) => { all += w * min; if (w >= PUMP_ON_WATTS) { on += w * min; onMin += min; } };
+  for (const [m, w] of pts) { add(w, m - before); before = m; }
+  add(pts.at(-1)[1], Math.max(0, Number(r.Minutes) - before));
+  return { kwh: all / 60000, watts: onMin ? on / onMin : 0 };
+}
+const fmtKwh = k => k > 0 && k < 0.005 ? "under 0.01 kWh" : `${k.toFixed(k < 10 ? 2 : 1)} kWh`;
 // The pump's watts through the run, from nothing at the bottom to its highest at the top.
 function pumpTrace(r) {
   const pts = r.Readings?.watts || [];
@@ -1814,9 +1830,11 @@ function waterZone(r) {
   let fig = zoneFlow(z);
   if (fig && bar != null) fig *= Math.sqrt(bar / (Number(z["Pump bar"]) || DEFAULT_PUMP_BAR));
   const out = lpm != null && fig && Math.abs(lpm - fig) >= Math.max(0.15 * fig, 3);
+  const power = pumpPower(r);
   const short = r["Asked minutes"] && r.Minutes < r["Asked minutes"] - 0.5;
   return `<div class="cyzone"><div class="between"><div style="min-width:0"><div style="font-weight:600">${esc(shortZone(r.Zone))}</div>
       <div class="small">${got}</div>
+      ${power ? `<div class="small">Power: <b>${fmtKwh(power.kwh)}</b>${power.watts ? ` · about ${Math.round(power.watts)} W while running` : ""}</div>` : ""}
       <div class="small muted">${Math.round(r.Minutes)}${short ? ` of ${r["Asked minutes"]}` : ""} min${short && r.Ended ? ` (${esc(r.Ended)})` : ""}${r["Usual L/min"] != null ? ` · usually ${Number(r["Usual L/min"]).toFixed(0)} L/min` : ""}</div></div>${pumpTrace(r)}</div>
     ${(r.Checks || []).map(c => `<div class="small warn-t" style="font-weight:600">${esc(c.text)}</div>`).join("")}
     ${out ? `<div class="small muted">The figure on the Zones tab works out at ${fig.toFixed(0)} L/min</div>` : ""}</div>`;
@@ -1825,7 +1843,7 @@ const waterOpenSet = new Set();   // cycles opened by hand, kept open through th
 function waterCycle(c, open) {
   const missing = c.runs.length - c.read.length;
   return `<details class="cycle" data-cycle="${esc(c.key)}" ${open || waterOpenSet.has(c.key) ? "open" : ""}><summary><span style="min-width:0"><span style="font-weight:600">${esc(c.name)}</span><br>
-      <span class="small muted">${fmtDay(c.start)} ${fmtTime(c.start)} · ${Math.round(c.minutes)} min${c.read.length ? ` · ${fmtL(c.litres)}${missing ? ` (${missing} zone${missing > 1 ? "s" : ""} not measured)` : ""}` : ""}</span></span>
+      <span class="small muted">${fmtDay(c.start)} ${fmtTime(c.start)} · ${Math.round(c.minutes)} min${c.read.length ? ` · ${fmtL(c.litres)}${missing ? ` (${missing} zone${missing > 1 ? "s" : ""} not measured)` : ""}` : ""}${c.kwh != null ? ` · ${fmtKwh(c.kwh)}${c.noPower ? ` (${c.noPower} zone${c.noPower > 1 ? "s" : ""} without a power reading)` : ""}` : ""}</span></span>
       <span class="pill ${c.checks ? "warn" : c.live ? "blue" : c.read.length ? "ok" : ""}">${c.checks ? `${c.checks} to check` : c.live ? "Still going" : c.read.length ? "Steady" : "Not measured"}</span></summary>${c.runs.map(waterZone).join("")}</details>`;
 }
 function renderWater() {
