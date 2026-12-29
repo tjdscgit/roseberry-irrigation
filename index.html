@@ -405,7 +405,7 @@ nav.tabs svg { width:22px; height:22px; }
     <section class="card stack hidden" style="gap:8px" id="pumpCard"><div class="between"><h2>Pump</h2><button class="plain" id="pumpEdit">Edit</button></div><div id="pumpBody" class="stack small" style="gap:6px"></div></section>
     </div>
     <div id="zsub-runs">
-    <section class="card stack hidden" style="gap:8px;margin-bottom:12px" id="reportsCard"><h2>Water reports</h2><span class="small muted">What the pump measured in each cycle over the last 14 days. The little line is how hard the pump was working through the run: flat is good, a drop or a gap means the flow changed or stopped.</span><div id="waterAll"></div></section>
+    <section class="card stack hidden" style="gap:8px;margin-bottom:12px" id="reportsCard"><h2>Water reports</h2><span class="small muted">What the pump measured in each cycle, newest first. The little line is how hard the pump was working through the run: flat is good, a drop or a gap means the flow changed or stopped.</span><div id="waterAll"></div><button id="olderReports">Show older reports</button><span class="small muted hidden" id="noOlder">That's every report recorded.</span></section>
     <section class="card stack" style="gap:8px"><h2>Recent runs</h2><div id="zoneRecent" class="stack" style="gap:8px"></div></section>
     </div>
   </div>
@@ -560,8 +560,7 @@ async function load() {
     sb.from("pump_runs").select("*").order('"Created at"'),
     sb.from("fertigation_settings").select("data,updated_at").eq("id", "main").maybeSingle(),   // plots, injectors and nozzles (edited on the Zones tab)
     // End-of-cycle water reports (supabase/run_water.sql). Until that table exists, the cards hide.
-    sb.from("irrigation_run_water").select("*").gte('"Started at"', new Date(realNow() - 14 * 86400000).toISOString())
-      .order('"Started at"', { ascending: false }).limit(300),
+    sb.from("irrigation_run_water").select("*").order('"Started at"', { ascending: false }).limit(WATER_PAGE),
   ]);
   const fertData = fert.error ? null : fert.data?.data;
   for (const r of [zones, devices, commands, events, alerts, weather]) {
@@ -1747,9 +1746,41 @@ function renderEvents() {
 
 // What the EsyBox measured in each finished run (bridge/flow.py), grouped into cycles: every zone of one
 // program start or quick water together, a single zone started by hand on its own. Newest first.
+const WATER_PAGE = 150;           // runs fetched at a time, about two weeks
+const waterSeen = new Map();     // every report fetched since the page was opened, so none drop out as new ones arrive
+let olderDone = false;
+// A full page can end part-way through a cycle: leave that cycle for the next page, so its litres aren't
+// short. The next page starts from the oldest run kept, so everything older than the cut goes with it,
+// and the cut moves back past any other cycle it would split.
+function wholeCycles(rows) {
+  const run = r => r["Program run"];
+  if (rows.length < WATER_PAGE || !run(rows.at(-1))) return rows;
+  let cut = rows.length, next = rows.findIndex(r => run(r) === run(rows.at(-1)));
+  while (next < cut) {
+    cut = next;
+    const left = new Set(rows.slice(cut).map(run).filter(Boolean));
+    next = rows.findIndex(r => left.has(run(r)));
+  }
+  return cut ? rows.slice(0, cut) : rows;
+}
+function waterRows() {
+  for (const r of wholeCycles(state.runWater || [])) waterSeen.set(r.id, r);
+  return [...waterSeen.values()];
+}
+async function loadOlderWater() {
+  const btn = $("olderReports"), oldest = waterRows().map(r => r["Started at"]).sort()[0];
+  btn.disabled = true; btn.textContent = "Loading...";
+  const { data, error } = await sb.from("irrigation_run_water").select("*").lt('"Started at"', oldest)
+    .order('"Started at"', { ascending: false }).limit(WATER_PAGE);
+  btn.disabled = false; btn.textContent = error ? "Couldn't load them. Try again" : "Show older reports";
+  if (error) return;
+  for (const r of wholeCycles(data)) waterSeen.set(r.id, r);
+  olderDone = data.length < WATER_PAGE;
+  renderWater();
+}
 function waterCycles() {
   const out = new Map();
-  for (const r of state.runWater || []) {
+  for (const r of waterRows()) {
     const key = r["Program run"] || "run-" + r.id;
     if (!out.has(key)) out.set(key, { key, runs: [] });
     out.get(key).runs.push(r);
@@ -1803,6 +1834,8 @@ function renderWater() {
   $("reportsCard").classList.toggle("hidden", !all.length);
   $("waterLast").innerHTML = all.length ? waterCycle(all[0], !waterOpenSet.has("shut-" + all[0].key)) : "";
   $("waterAll").innerHTML = all.map(c => waterCycle(c, false)).join("");
+  const done = olderDone || (state.runWater || []).length < WATER_PAGE;
+  $("olderReports").classList.toggle("hidden", done); $("noOlder").classList.toggle("hidden", !done);
 }
 document.addEventListener("click", e => {
   const s = e.target.closest?.(".cycle summary");
@@ -1810,6 +1843,7 @@ document.addEventListener("click", e => {
     const d = s.parentElement, key = d.dataset.cycle, mark = d.closest("#waterLast") ? "shut-" + key : key;
     if (d.open === (mark === key)) waterOpenSet.delete(mark); else waterOpenSet.add(mark);
   }
+  if (e.target.id === "olderReports") loadOlderWater();
   if (e.target.id === "allReports") { tab = "zones"; zSub = "runs"; render(); renderZSub(); window.scrollTo(0, 0); }
 });
 
