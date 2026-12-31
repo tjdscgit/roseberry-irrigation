@@ -143,6 +143,47 @@ with sync_playwright() as pw:
     pg.screenshot(path=os.path.join(ROOT, 'tests', 'out_')+'irr_nav.png', clip={'x': 0, 'y': 760, 'width': 390, 'height': 84})
     c.close()
 
+    # 6. Pump setting typed on a run card (Taylor, 31 Dec 2026): changes the verdict, gauges, steps and log, never the drum or minutes
+    s31 = json.loads(json.dumps(seed)); s31['injector']['active'] = 'Mazzei 878-03 (1")'
+    sl = s31['plan']['sel']
+    for g in ('GH1', 'GH2', 'GH4', 'GH5'): sl['areas'][g]['lines'] = [[True, True, False, False]] * 6
+    R31 = {'id': 'r31', 'Zones': [], 'Label': 'x', 'Pump bar': 4.8, 'Flow L/min': 73, 'In psi': None, 'Out psi': 44, 'Draw L/min': 2.73, 'Measured on': '2026-12-31',
+           'Injector': 'Mazzei 878-03 (1")', 'Mainline': None, 'Plots': ['GH1', 'GH2', 'GH4', 'GH5']}
+    RUNS = "()=>{const p=__E.plan();return{V:p.V,r:p.runs.map(r=>({bar:r.bar,flow:+r.flow.toFixed(1),min:+r.injMin.toFixed(1),draw:r.draw,level:r.level,s:r.v.s}))}}"
+    def bars(shot, readings, sel=sl):
+        c = ctx(b, 390, 844, zones=ZONES_FLOW, tables={'pump_settings': [PUMP], 'pump_runs': readings}, seed_data=s31); pg = c.new_page()
+        pg.on('pageerror', lambda e: fails.append('page error: ' + str(e)))
+        pg.goto(BASE + '/fertigation.html'); pg.wait_for_selector('h1')
+        pg.evaluate("s=>localStorage.setItem('fert-sel',JSON.stringify(s))", dict(sel, planSeen=s31['plan']['at'])); pg.reload(); pg.wait_for_selector('.run')
+        def setbar(v): pg.fill('[data-bar-set]', v); pg.dispatch_event('[data-bar-set]', 'change'); pg.wait_for_timeout(50); return pg.evaluate(RUNS)
+        return c, pg, setbar
+    c, pg, setbar = bars('', [])
+    was = pg.evaluate(RUNS); now = setbar('4.8'); print('  ', was, now, sep='\n   ')
+    check(was['r'][0]['bar'] == 3.6 and now['r'][0]['bar'] == 4.8, 'pump setting can be typed on the run card')
+    check(was['V'] == now['V'] and all(was['r'][0][k] == now['r'][0][k] for k in ('min', 'draw', 'level', 'flow')), "typing it doesn't change the drum, minutes or tape flow")
+    t = pg.inner_text('.run'); st = pg.inner_text('#steps')
+    check('Usually 3.6 bar' in t and '66 psi' in t and '46 psi, down to 42' in t, 'gauges follow the typed setting')
+    check('Set the EsyBox to 4.8 bar' in st and '42–46 psi' in st, 'steps follow it')
+    check('at 4.8 bar' in pg.evaluate('()=>__L.logJob(__E.plan()).notes') and pg.get_attribute('[data-recfor]', 'data-bar') == '4.8', 'the log note and a recorded reading use it')
+    pg.locator('.run').screenshot(path=os.path.join(ROOT, 'tests', 'out_')+'bar_typed.png')
+    pg.reload(); pg.wait_for_selector('.run'); check(pg.evaluate(RUNS) == now, 'it is remembered on the device')
+    pg.click('[data-bar-reset]'); check(pg.evaluate(RUNS) == was, 'Undo goes back to the usual setting'); c.close()
+    c, pg, setbar = bars('', [R31])
+    m = pg.evaluate(RUNS)['r'][0]; t = pg.inner_text('.run'); print('  ', m)
+    check(m['bar'] == 4.8 and m['s'] == 'Will draw (measured)' and m['draw'] == 2.73, 'a reading that drew brings its own pump setting')
+    check('What you had it on for your reading' in t and 'about 44 psi' in pg.inner_text('#steps'), 'card and steps show what worked')
+    pg.locator('.run').screenshot(path=os.path.join(ROOT, 'tests', 'out_')+'bar_reading.png')
+    x = setbar('3.6')['r'][0]; check(x['s'] != 'Will draw (measured)' and x['min'] == m['min'] and 'Your reading for these plots was at 4.8 bar' in pg.inner_text('.run'), "a reading at another setting isn't used as proof, minutes stay")
+    c.close()
+    full = json.loads(json.dumps(sl))
+    for g in ('GH1', 'GH2', 'GH4', 'GH5'): full['areas'][g]['lines'] = [[True] * 4] * 6
+    c, pg, setbar = bars('', [R31], full); x = pg.evaluate(RUNS)['r'][0]; print('  ', x)
+    check(x['s'] == 'Too much flow' and x['bar'] == 3.6, "a 2-lines-a-bed reading doesn't clear all 4 lines, which is over the pump's flow"); c.close()
+    fD = json.loads(json.dumps(sl))
+    for k in fD['areas']: fD['areas'][k]['on'] = k == 'F'
+    c, pg, setbar = bars('', [], fD); a = pg.evaluate(RUNS); z = setbar('3.6'); print('  ', a, z)
+    check(abs(z['r'][0]['flow'] - a['r'][0]['flow'] * (3.6 / 4.8) ** .5) < .1 and a['V'] == z['V'] and a['r'][0]['min'] == z['r'][0]['min'], 'field heads: flow follows the pressure, drum and minutes stay'); c.close()
+
     # 7. Shared flow figures on the zones: the mixer takes them and its numbers don't change
     c = ctx(b, zones=ZONES_FLOW, tables={'pump_settings': [PUMP]}); pg = c.new_page(); errs = []
     pg.on('pageerror', lambda e: errs.append(str(e)))
